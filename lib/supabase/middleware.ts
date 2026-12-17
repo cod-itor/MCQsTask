@@ -59,9 +59,19 @@ export async function updateSession(request: NextRequest) {
                        pathname.startsWith('/login') ||
                        pathname.startsWith('/register') ||
                        pathname.startsWith('/verify-email') ||
+                       pathname.startsWith('/forgot-password') ||
                        pathname === '/offline' ||
                        pathname.startsWith('/s/') ||
                        pathname.startsWith('/auth/');
+
+  // Setting a new password needs the session from the reset link (or code). Without
+  // one the link has expired or was already used: offer a new one, not the sign-in page.
+  if (!user && pathname.startsWith('/reset-password')) {
+    const url = request.nextUrl.clone()
+    url.pathname = '/forgot-password'
+    url.search = '?reason=expired'
+    return NextResponse.redirect(url)
+  }
 
   if (!user && !isPublicPage) {
     const url = request.nextUrl.clone()
@@ -69,12 +79,14 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  // Signed-in users don't need the sign-in, sign-up or "check your email" screens.
-  // (/auth/confirm stays reachable: it may sign the user in from an email link.)
+  // Signed-in users don't need the sign-in, sign-up, "check your email" or "forgot
+  // password" screens. (/auth/confirm stays reachable: it may sign the user in from an
+  // email link, and /reset-password is for signed-in users: the reset link signs in.)
   const isSignedOutOnlyPage =
     pathname.startsWith('/login') ||
     pathname.startsWith('/register') ||
-    pathname.startsWith('/verify-email')
+    pathname.startsWith('/verify-email') ||
+    pathname.startsWith('/forgot-password')
   if (user && isSignedOutOnlyPage) {
     const url = request.nextUrl.clone()
     url.pathname = '/mcqs'

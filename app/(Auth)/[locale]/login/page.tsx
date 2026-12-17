@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ArrowRight, Lock, Mail } from 'lucide-react'
 import { login, type AuthActionResult } from '@/lib/actions/auth'
@@ -17,9 +17,15 @@ import { rich } from '@/lib/i18n/rich'
 import { translateMaybe } from '@/lib/i18n/translate'
 import { safeNextPath } from '@/lib/safe-next'
 import { clearOfflineSets } from '@/lib/offline/store'
+import { useAuthRedirect } from '@/components/auth/use-auth-redirect'
 
 const verifyEmailHref = (email?: string) =>
   email ? `/verify-email?email=${encodeURIComponent(email)}` : '/verify-email'
+
+const forgotPasswordHref = (email?: string) => {
+  const value = email?.trim()
+  return value ? `/forgot-password?email=${encodeURIComponent(value)}` : '/forgot-password'
+}
 
 /** The safe "next" path from the query string (read after mount; the page is static). */
 function useNextPath() {
@@ -40,15 +46,18 @@ function LoginForm() {
     setSearchParams(new URLSearchParams(window.location.search))
   }, [])
   const [serverResult, setServerResult] = useState<AuthActionResult | null>(null)
+  const { redirecting, go } = useAuthRedirect()
 
   const {
     register,
     handleSubmit,
-    formState: { errors, isSubmitting, isSubmitSuccessful },
+    control,
+    formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     mode: 'onTouched',
   })
+  const typedEmail = useWatch({ control, name: 'email' })
 
   // Messages from links into this page (an expired session or a confirmation link).
   const reason = searchParams?.get('reason') ?? null
@@ -71,23 +80,24 @@ function LoginForm() {
     formData.append('password', data.password)
     if (next) formData.append('next', next)
 
-    let result: AuthActionResult | undefined
+    let result: AuthActionResult
     try {
       result = await login(formData)
     } catch {
-      // Network or server failure: let the user try again.
+      // The action never answered (offline, or the server is down): let the user try again.
       setServerResult({ error: t('auth.networkError') })
       return
     }
 
-    if (result?.error) {
+    if (result.success) {
+      go(result.redirectTo)
+    } else {
       setServerResult(result)
     }
-    // Otherwise the server redirects to the dashboard.
   }
 
   // While redirecting after a successful sign-in, keep showing the pending state.
-  const isPending = isSubmitting || (isSubmitSuccessful && !serverResult)
+  const isPending = isSubmitting || redirecting
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5" noValidate>
@@ -140,6 +150,15 @@ function LoginForm() {
         placeholder={t('auth.login.passwordPlaceholder')}
         icon={Lock}
         error={translateMaybe(t, errors.password?.message)}
+        labelAction={
+          // Carries over the email typed above, so it doesn't have to be typed again.
+          <Link
+            href={forgotPasswordHref(typedEmail)}
+            className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {t('auth.login.forgot')}
+          </Link>
+        }
         {...register('password')}
       />
 

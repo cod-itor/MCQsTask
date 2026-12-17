@@ -15,6 +15,7 @@ import { FormField } from '@/components/auth/form-field'
 import { getResendCooldownLeft, startResendCooldown } from '@/lib/resend-cooldown'
 import { useT } from '@/lib/i18n/client'
 import { rich } from '@/lib/i18n/rich'
+import { useAuthRedirect } from '@/components/auth/use-auth-redirect'
 
 const CODE_LENGTH = 6
 
@@ -32,6 +33,7 @@ function VerifyEmail() {
   const [cooldown, setCooldown] = useState(0)
   const [isResending, startResend] = useTransition()
   const [isVerifying, startVerify] = useTransition()
+  const { redirecting, go } = useAuthRedirect()
 
   // Resend timer: restored from this tab's storage, then counts down every second.
   useEffect(() => {
@@ -84,11 +86,12 @@ function VerifyEmail() {
     startVerify(async () => {
       try {
         const result = await verifySignupCode(email, value)
-        if (result?.error) {
-          setCodeError(result.error)
+        if (result.success) {
+          go(result.redirectTo)
+        } else {
+          setCodeError(result.error ?? t('auth.err.generic'))
           setCode('')
         }
-        // On success the server signs the user in and redirects.
       } catch {
         setCodeError(t('auth.networkError'))
       }
@@ -178,7 +181,7 @@ function VerifyEmail() {
               setCodeError(null)
             }}
             onComplete={(value: string) => submitCode(value)}
-            disabled={isVerifying}
+            disabled={isVerifying || redirecting}
             aria-invalid={codeError ? true : undefined}
             aria-describedby={codeError ? 'otp-error' : undefined}
           >
@@ -194,7 +197,7 @@ function VerifyEmail() {
             </p>
           ) : null}
         </div>
-        <Button type="submit" size="lg" className="h-11 w-full text-base" pending={isVerifying} pendingText={t('auth.verify.verifying')}>
+        <Button type="submit" size="lg" className="h-11 w-full text-base" pending={isVerifying || redirecting} pendingText={t('auth.verify.verifying')}>
           {t('auth.verify.submit')}
         </Button>
       </form>

@@ -17,6 +17,7 @@ import { useT } from '@/lib/i18n/client'
 import { rich } from '@/lib/i18n/rich'
 import { translateMaybe } from '@/lib/i18n/translate'
 import { safeNextPath } from '@/lib/safe-next'
+import { useAuthRedirect } from '@/components/auth/use-auth-redirect'
 
 export default function RegisterPage() {
   const t = useT()
@@ -29,6 +30,7 @@ export default function RegisterPage() {
   const loginHref = next ? `/login?next=${encodeURIComponent(next)}` : '/login'
   const [serverResult, setServerResult] = useState<AuthActionResult | null>(null)
   const [isRedirecting, setIsRedirecting] = useState(false)
+  const { redirecting: isSignedInRedirect, go } = useAuthRedirect()
 
   const {
     register,
@@ -49,7 +51,7 @@ export default function RegisterPage() {
     formData.append('confirmPassword', data.confirmPassword)
     if (next) formData.append('next', next)
 
-    let result: AuthActionResult | undefined
+    let result: AuthActionResult
     try {
       result = await signup(formData)
     } catch {
@@ -57,18 +59,23 @@ export default function RegisterPage() {
       return
     }
 
-    if (result?.error) {
+    if (result.error) {
       setServerResult(result)
       return
     }
 
-    if (result?.success && result.email) {
+    // Email confirmation is off in Supabase: the user is already signed in.
+    if (result.redirectTo) {
+      go(result.redirectTo)
+      return
+    }
+
+    if (result.success && result.email) {
       // Supabase has just sent the email: start the resend timer, then show the next step.
       startResendCooldown(result.email)
       setIsRedirecting(true)
       router.push(`/verify-email?email=${encodeURIComponent(result.email)}&sent=1`)
     }
-    // No result: email confirmation is off and the server signed the user in and redirected.
   }
 
   return (
@@ -157,7 +164,7 @@ export default function RegisterPage() {
           type="submit"
           size="lg"
           className="h-11 w-full text-base"
-          pending={isSubmitting || isRedirecting}
+          pending={isSubmitting || isRedirecting || isSignedInRedirect}
           pendingText={t('auth.register.pending')}
         >
           {t('auth.register.submit')}

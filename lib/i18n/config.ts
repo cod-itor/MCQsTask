@@ -34,4 +34,10 @@ export const LOCALE_INTL: Record<Locale, string> = {
  * Pages served as two prerendered variants (one per language). The proxy rewrites
  * /login to /km/login (internally) when the cookie says km, so they stay static.
  */
-export const STATIC_LOCALIZED_PATHS = ["/login", "/register", "/verify-email"] as const
+export const STATIC_LOCALIZED_PATHS = [
+  "/login",
+  "/register",
+  "/verify-email",
+  "/forgot-password",
+  "/reset-password",
+] as const

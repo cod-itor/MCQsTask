@@ -60,6 +60,35 @@ export const auth = {
   "auth.verifyError.otherDevice":
     "We couldn’t sign you in from that link. Your email may already be confirmed, so try signing in. If it isn’t, request a new email.",
 
+  // Forgot password
+  "auth.login.forgot": "Forgot password?",
+  "auth.forgot.title": "Reset your password",
+  "auth.forgot.description": "Enter the email address of your account and we’ll send you a link to set a new password.",
+  "auth.forgot.submit": "Send reset link",
+  "auth.forgot.pending": "Sending…",
+  "auth.forgot.resend": "Send another link",
+  "auth.forgot.resendIn": "Send another link in {seconds}s",
+  "auth.forgot.orCode": "or enter the code",
+  "auth.forgot.codeLabel": "If the email shows a {count}-digit code, enter it here.",
+  "auth.forgot.verifying": "Checking…",
+  "auth.forgot.codeSubmit": "Continue",
+  "auth.forgot.useAnother": "Use a different email",
+  "auth.forgot.remembered": "Remembered it? {link}",
+  "auth.forgot.backToSignIn": "Back to sign in",
+  "auth.forgot.reason.expired": "That reset link has expired or was already used. Request a new one below.",
+  "auth.forgot.reason.otherDevice":
+    "We couldn’t use that reset link in this browser. Open it in the browser where you asked for it, or request a new one below.",
+
+  // Set a new password
+  "auth.reset.title": "Set a new password",
+  "auth.reset.description": "Choose a new password for your fastiMQ account.",
+  "auth.reset.newPassword": "New password",
+  "auth.reset.newPasswordPlaceholder": "Create a new password",
+  "auth.reset.submit": "Update password",
+  "auth.reset.pending": "Updating…",
+  "auth.reset.expired": "This reset link has expired. Request a new one.",
+  "auth.reset.requestNew": "Request a new link",
+
   // Validation (forms and server)
   "auth.v.emailRequired": "Enter your email address.",
   "auth.v.emailShort": "Email is too short.",
@@ -106,4 +135,9 @@ export const auth = {
   "auth.err.tooManyAttempts": "Too many attempts. Please wait a minute and try again.",
   "auth.err.codeInvalid": "That code is incorrect or has expired. Check the latest email, or request a new one.",
   "auth.err.codeCheckFailed": "Couldn't check the code right now. Please try again.",
+  "auth.ok.resetSent": "If an account exists for that email, we’ve sent a reset link. Check your inbox and spam folder.",
+  "auth.err.resetCodeInvalid": "That code is incorrect or has expired. Check the latest email, or request a new link.",
+  "auth.err.samePassword": "Your new password must be different from your current one.",
+  "auth.err.passwordUpdateFailed": "Couldn't update your password right now. Please try again.",
+  "auth.ok.passwordUpdated": "Password updated",
 } satisfies Record<string, string>

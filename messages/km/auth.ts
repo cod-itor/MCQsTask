@@ -61,6 +61,35 @@ export const auth: Record<keyof typeof en, string> = {
   "auth.verifyError.otherDevice":
     "យើងមិនអាចចូលគណនីឱ្យអ្នកពីតំណនោះបានទេ។ អ៊ីមែលរបស់អ្នកប្រហែលជាបានបញ្ជាក់រួចហើយ ដូច្នេះសូមសាកល្បងចូល។ បើមិនទាន់ទេ សូមស្នើអ៊ីមែលថ្មី។",
 
+  // Forgot password
+  "auth.login.forgot": "ភ្លេចពាក្យសម្ងាត់?",
+  "auth.forgot.title": "កំណត់ពាក្យសម្ងាត់ឡើងវិញ",
+  "auth.forgot.description": "បញ្ចូលអាសយដ្ឋានអ៊ីមែលនៃគណនីរបស់អ្នក ហើយយើងនឹងផ្ញើតំណដើម្បីកំណត់ពាក្យសម្ងាត់ថ្មី។",
+  "auth.forgot.submit": "ផ្ញើតំណកំណត់ឡើងវិញ",
+  "auth.forgot.pending": "កំពុងផ្ញើ…",
+  "auth.forgot.resend": "ផ្ញើតំណមួយទៀត",
+  "auth.forgot.resendIn": "ផ្ញើតំណមួយទៀតក្នុងរយៈពេល {seconds} វិនាទី",
+  "auth.forgot.orCode": "ឬបញ្ចូលលេខកូដ",
+  "auth.forgot.codeLabel": "បើអ៊ីមែលមានលេខកូដ {count} ខ្ទង់ សូមបញ្ចូលវានៅទីនេះ។",
+  "auth.forgot.verifying": "កំពុងពិនិត្យ…",
+  "auth.forgot.codeSubmit": "បន្ត",
+  "auth.forgot.useAnother": "ប្រើអ៊ីមែលផ្សេង",
+  "auth.forgot.remembered": "នឹកឃើញវិញហើយមែនទេ? {link}",
+  "auth.forgot.backToSignIn": "ត្រឡប់ទៅការចូល",
+  "auth.forgot.reason.expired": "តំណកំណត់ឡើងវិញនោះផុតកំណត់ ឬត្រូវបានប្រើរួចហើយ។ សូមស្នើតំណថ្មីខាងក្រោម។",
+  "auth.forgot.reason.otherDevice":
+    "យើងមិនអាចប្រើតំណកំណត់ឡើងវិញនោះក្នុងកម្មវិធីរុករកនេះបានទេ។ សូមបើកវាក្នុងកម្មវិធីរុករកដែលអ្នកបានស្នើ ឬស្នើតំណថ្មីខាងក្រោម។",
+
+  // Set a new password
+  "auth.reset.title": "កំណត់ពាក្យសម្ងាត់ថ្មី",
+  "auth.reset.description": "ជ្រើសរើសពាក្យសម្ងាត់ថ្មីសម្រាប់គណនី fastiMQ របស់អ្នក។",
+  "auth.reset.newPassword": "ពាក្យសម្ងាត់ថ្មី",
+  "auth.reset.newPasswordPlaceholder": "បង្កើតពាក្យសម្ងាត់ថ្មី",
+  "auth.reset.submit": "ធ្វើបច្ចុប្បន្នភាពពាក្យសម្ងាត់",
+  "auth.reset.pending": "កំពុងធ្វើបច្ចុប្បន្នភាព…",
+  "auth.reset.expired": "តំណកំណត់ឡើងវិញនេះផុតកំណត់ហើយ។ សូមស្នើតំណថ្មី។",
+  "auth.reset.requestNew": "ស្នើតំណថ្មី",
+
   // Validation
   "auth.v.emailRequired": "សូមបញ្ចូលអាសយដ្ឋានអ៊ីមែលរបស់អ្នក។",
   "auth.v.emailShort": "អ៊ីមែលខ្លីពេក។",
@@ -107,4 +136,9 @@ export const auth: Record<keyof typeof en, string> = {
   "auth.err.tooManyAttempts": "ព្យាយាមច្រើនដងពេក។ សូមរង់ចាំមួយនាទី ហើយព្យាយាមម្ដងទៀត។",
   "auth.err.codeInvalid": "លេខកូដនោះមិនត្រឹមត្រូវ ឬផុតកំណត់ហើយ។ សូមពិនិត្យអ៊ីមែលចុងក្រោយ ឬស្នើលេខកូដថ្មី។",
   "auth.err.codeCheckFailed": "មិនអាចពិនិត្យលេខកូដបានទេឥឡូវនេះ។ សូមព្យាយាមម្ដងទៀត។",
+  "auth.ok.resetSent": "បើមានគណនីសម្រាប់អ៊ីមែលនោះ យើងបានផ្ញើតំណកំណត់ឡើងវិញហើយ។ សូមពិនិត្យប្រអប់សំបុត្រ និងថតសារឥតបានការ (spam)។",
+  "auth.err.resetCodeInvalid": "លេខកូដនោះមិនត្រឹមត្រូវ ឬផុតកំណត់ហើយ។ សូមពិនិត្យអ៊ីមែលចុងក្រោយ ឬស្នើតំណថ្មី។",
+  "auth.err.samePassword": "ពាក្យសម្ងាត់ថ្មីត្រូវតែខុសពីពាក្យសម្ងាត់បច្ចុប្បន្នរបស់អ្នក។",
+  "auth.err.passwordUpdateFailed": "មិនអាចធ្វើបច្ចុប្បន្នភាពពាក្យសម្ងាត់បានទេឥឡូវនេះ។ សូមព្យាយាមម្ដងទៀត។",
+  "auth.ok.passwordUpdated": "បានធ្វើបច្ចុប្បន្នភាពពាក្យសម្ងាត់",
 }
