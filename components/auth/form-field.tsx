@@ -13,11 +13,13 @@ interface FormFieldProps extends React.ComponentProps<typeof Input> {
   error?: string
   hint?: string
   icon?: React.ElementType
+  /** Shown at the end of the label row, e.g. a "Forgot password?" link. */
+  labelAction?: React.ReactNode
 }
 
 /** Label + input + inline error, wired up with aria-invalid and aria-describedby. */
 export const FormField = React.forwardRef<HTMLInputElement, FormFieldProps>(function FormField(
-  { id, label, error, hint, icon: Icon, className, type, ...props },
+  { id, label, error, hint, icon: Icon, labelAction, className, type, ...props },
   ref
 ) {
   const t = useT()
@@ -27,7 +29,14 @@ export const FormField = React.forwardRef<HTMLInputElement, FormFieldProps>(func
 
   return (
     <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
+      {labelAction ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <Label htmlFor={id}>{label}</Label>
+          {labelAction}
+        </div>
+      ) : (
+        <Label htmlFor={id}>{label}</Label>
+      )}
       <div className="relative">
         {Icon ? (
           <Icon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />

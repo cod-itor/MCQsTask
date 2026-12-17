@@ -50,6 +50,41 @@ Sign-up, email confirmation and the `?next=` return after sign-in depend on thes
 After changing them, test by signing up with a new address. Both the link and the
 6-digit code should work.
 
+### "Forgot password?" email (Authentication → Emails → Templates → **Reset Password**)
+
+The default template (`{{ .ConfirmationURL }}`) already works: Supabase checks the
+link, then sends the user to `/auth/confirm?next=/reset-password&code=…`, which signs
+them in and opens the "Set a new password" page. That needs the **Redirect URLs**
+entry `https://mcqs-task.vercel.app/**` above. The default link only works in the
+browser where the reset was requested (the app then asks the user to request a new one).
+
+The template below is recommended: its link works in any browser, and it includes the
+6-digit code for the "or enter the code" box on the forgot-password page.
+
+- **Subject:** `Reset your fastiMQ password`
+- **Body (HTML):**
+
+```html
+<h2>Reset your fastiMQ password</h2>
+<p>We got a request to reset the password for your fastiMQ account.</p>
+<p>
+  <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password">
+    Set a new password
+  </a>
+</p>
+<p>Or enter this code on the reset page: <strong>{{ .Token }}</strong></p>
+<p>The link and code expire in 1 hour and can be used once.</p>
+<p>If you didn't ask for this, you can ignore this email: your password stays the same.</p>
+```
+
+`{{ .SiteURL }}` is the **Site URL** above (`https://mcqs-task.vercel.app`), so the link
+always goes to production, even when the reset was requested on a preview deployment.
+
+To test: on `/login`, choose **Forgot password?**, request a link for your own account,
+open it, set a new password (you land on your sets with "Password updated"), then sign
+out and sign in with the new password. An unknown address shows the same "If an account
+exists…" message, by design.
+
 ## Order of operations
 
 The code is safe to deploy **before** the migrations run. Image uploads fall back to
