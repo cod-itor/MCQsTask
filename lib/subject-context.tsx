@@ -1,7 +1,7 @@
 "use client";
 
 import type React from "react";
-import { createContext, useContext, useState, useEffect, useMemo, useRef } from "react";
+import { createContext, useCallback, useContext, useState, useEffect, useMemo, useRef } from "react";
 import type { Subject, MCQ, ReadingPassage, MCQSet, ReadingSet, ListeningSet, ListeningQuestion } from "./types";
 import * as db from "./actions/db";
 import { toast } from "sonner";
@@ -19,8 +19,12 @@ const toggleDbFavoriteSubject = requireOnline(db.toggleFavoriteSubject, offlineM
 const savePracticeSet = requireOnline(db.savePracticeSet, offlineMessage);
 const updatePracticeSet = requireOnline(db.updatePracticeSet, offlineMessage);
 const deletePracticeSet = requireOnline(db.deletePracticeSet, offlineMessage);
+const openNeedsConnection = () => translate(readLocaleCookie() ?? "en", "offline.openNeedsConnection");
+const loadPracticeSetContent = requireOnline(db.getPracticeSetContent, openNeedsConnection);
 import { hostInlineImages } from "./image-upload";
 import { SaveValidationError } from "./save-error";
+import { getSetCount, isSetContentLoaded } from "./set-meta";
+import { keepLoadedContent, processDbSubjects, toTime } from "./subject-state";
 
 interface SubjectContextType {
   subjects: Subject[];
@@ -63,8 +67,19 @@ interface SubjectContextType {
   deleteListeningSet: (subjectId: string, setId: string) => Promise<void>;
   getListeningSet: (subjectId: string | null, setId: string | null) => ListeningSet | null;
 
+  /** Only the sets whose content is loaded (see ensureSetContent). */
   getMcqsForSubject: (subjectId: string | null) => MCQ[];
+  /** Only the sets whose content is loaded (see ensureSetContent). */
   getReadingPassagesForSubject: (subjectId: string | null) => ReadingPassage[];
+
+  /**
+   * Loads a set's content if it isn't loaded yet (sets arrive with metadata only).
+   * Safe to call repeatedly: resolves at once when loaded, shares a load in progress,
+   * and rejects when the content can't be loaded.
+   */
+  ensureSetContent: (setId: string) => Promise<void>;
+  /** Sets whose content is being loaded. */
+  loadingSetIds: ReadonlySet<string>;
 }
 
 const SubjectContext = createContext<SubjectContextType | undefined>(undefined);
@@ -77,62 +92,14 @@ function savedContent<T>(content: unknown, sent: T[]): T[] {
   return Array.isArray(content) && content.length === sent.length ? (content as T[]) : sent;
 }
 
-function processDbSubjects(initialDbSubjects: any[]) {
-  const newSubjects: Subject[] = [];
-  const newMcqSets: Record<string, MCQSet[]> = {};
-  const newReadingSets: Record<string, ReadingSet[]> = {};
-  const newListeningSets: Record<string, ListeningSet[]> = {};
+/** The content a save returned (a rename returns none). */
+function contentOf(saved: object): unknown {
+  return "content" in saved ? saved.content : undefined;
+}
 
-  initialDbSubjects.forEach(s => {
-    let mcqCount = 0;
-    newMcqSets[s.id] = [];
-    newReadingSets[s.id] = [];
-    newListeningSets[s.id] = [];
-
-    if (s.practiceSets) {
-      s.practiceSets.forEach((ps: any) => {
-        // Content is JSON from the database: never assume its shape.
-        const items = Array.isArray(ps.content) ? ps.content : [];
-        if (ps.type === 'mcq') {
-          const mcqs = items;
-          mcqCount += mcqs.length;
-          newMcqSets[s.id].push({
-            id: ps.id,
-            subjectId: s.id,
-            name: ps.title,
-            createdAt: new Date(ps.createdAt).getTime(),
-            mcqs
-          });
-        } else if (ps.type === 'reading') {
-          newReadingSets[s.id].push({
-            id: ps.id,
-            subjectId: s.id,
-            name: ps.title,
-            createdAt: new Date(ps.createdAt).getTime(),
-            passages: items
-          });
-        } else if (ps.type === 'listening') {
-          newListeningSets[s.id].push({
-            id: ps.id,
-            subjectId: s.id,
-            name: ps.title,
-            createdAt: new Date(ps.createdAt).getTime(),
-            questions: items
-          });
-        }
-      });
-    }
-
-    newSubjects.push({
-      id: s.id,
-      name: s.name,
-      isFavorite: s.isFavorite ?? false,
-      createdAt: new Date(s.createdAt).getTime(),
-      mcqCount
-    });
-  });
-
-  return { newSubjects, newMcqSets, newReadingSets, newListeningSets };
+/** A saved set's new count and change time. */
+function savedMeta(saved: { updatedAt?: unknown }, items: unknown[]) {
+  return { count: items.length, updatedAt: toTime(saved.updatedAt) };
 }
 
 export function SubjectProvider({ 
@@ -188,6 +155,9 @@ export function SubjectProvider({
   const [readingSets, setReadingSets] = useState<Record<string, ReadingSet[]>>(initialData.newReadingSets);
   const [listeningSets, setListeningSets] = useState<Record<string, ListeningSet[]>>(initialData.newListeningSets);
   const [isSelectionReady, setIsSelectionReady] = useState(false);
+  const [loadingSetIds, setLoadingSetIds] = useState<ReadonlySet<string>>(() => new Set());
+  // Content loads in progress, shared by everyone asking for the same set.
+  const contentLoadsRef = useRef(new Map<string, Promise<void>>());
 
   // Restore the saved selection after mount (localStorage isn't available on the server).
   useEffect(() => {
@@ -240,9 +210,10 @@ export function SubjectProvider({
     try {
       const data = processDbSubjects(initialDbSubjects);
       setSubjects(data.newSubjects);
-      setMcqSets(data.newMcqSets);
-      setReadingSets(data.newReadingSets);
-      setListeningSets(data.newListeningSets);
+      // Content already loaded on this device is kept while the set is unchanged.
+      setMcqSets((prev) => keepLoadedContent(prev, data.newMcqSets));
+      setReadingSets((prev) => keepLoadedContent(prev, data.newReadingSets));
+      setListeningSets((prev) => keepLoadedContent(prev, data.newListeningSets));
     } catch (err) {
       console.error(err);
       toast.error(t("subjects.refreshFailed"));
@@ -254,9 +225,73 @@ export function SubjectProvider({
     setSubjects(prev => prev.map(s => {
       if (s.id !== subjectId) return s;
       const sets = currentMcqSets[subjectId] || [];
-      const totalCount = sets.reduce((sum, set) => sum + (set.mcqs?.length || 0), 0);
+      const totalCount = sets.reduce((sum, set) => sum + getSetCount(set), 0);
       return { ...s, mcqCount: totalCount };
     }));
+  };
+
+  /** Puts loaded content into a set that is still waiting for it (never over newer local changes). */
+  const fillContent = <T extends MCQSet | ReadingSet | ListeningSet>(
+    prev: Record<string, T[]>,
+    setId: string,
+    contentUpdatedAt: number,
+    withContent: (set: T) => T
+  ): Record<string, T[]> => {
+    for (const [subjectId, sets] of Object.entries(prev)) {
+      const index = sets.findIndex((set) => set.id === setId);
+      if (index === -1) continue;
+      const current = sets[index];
+      // Already loaded or saved here, or the server has a newer version (it loads again).
+      if (isSetContentLoaded(current) || (current.updatedAt ?? 0) > contentUpdatedAt) return prev;
+      const next = [...sets];
+      next[index] = withContent(sets[index]);
+      return { ...prev, [subjectId]: next };
+    }
+    return prev;
+  };
+
+  const ensureSetContent = (setId: string): Promise<void> => {
+    const set =
+      Object.values(mcqSets).flat().find((s) => s.id === setId) ??
+      Object.values(readingSets).flat().find((s) => s.id === setId) ??
+      Object.values(listeningSets).flat().find((s) => s.id === setId);
+    if (!set || isSetContentLoaded(set)) return Promise.resolve();
+    const pending = contentLoadsRef.current.get(setId);
+    if (pending) return pending;
+
+    const load = (async () => {
+      const result = await loadPracticeSetContent(setId);
+      if (!result) throw new Error(t("auth.login.sessionExpired"));
+      const items: unknown[] = Array.isArray(result.content) ? result.content : [];
+      const meta = {
+        count: items.length,
+        updatedAt: new Date(result.updatedAt).getTime(),
+      };
+      const loaded = <T extends MCQSet | ReadingSet | ListeningSet>(s: T): T => {
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        const { contentLoaded, ...rest } = s;
+        return { ...rest, ...meta } as T;
+      };
+      if (result.type === "mcq") {
+        setMcqSets((prev) => fillContent(prev, setId, meta.updatedAt, (s) => ({ ...loaded(s), mcqs: items as MCQ[] })));
+      } else if (result.type === "reading") {
+        setReadingSets((prev) => fillContent(prev, setId, meta.updatedAt, (s) => ({ ...loaded(s), passages: items as ReadingPassage[] })));
+      } else {
+        setListeningSets((prev) => fillContent(prev, setId, meta.updatedAt, (s) => ({ ...loaded(s), questions: items as ListeningQuestion[] })));
+      }
+    })();
+
+    const tracked = load.finally(() => {
+      contentLoadsRef.current.delete(setId);
+      setLoadingSetIds((prev) => {
+        const next = new Set(prev);
+        next.delete(setId);
+        return next;
+      });
+    });
+    contentLoadsRef.current.set(setId, tracked);
+    setLoadingSetIds((prev) => new Set(prev).add(setId));
+    return tracked;
   };
 
   const createSubject = async (name: string) => {
@@ -317,6 +352,7 @@ export function SubjectProvider({
       subjectId,
       name,
       createdAt: new Date(dbSet.createdAt).getTime(),
+      updatedAt: new Date(dbSet.updatedAt).getTime(),
       // The server's copy: it gives any question without an id a stable one.
       mcqs: savedContent(dbSet.content, initialMcqs)
     };
@@ -334,15 +370,16 @@ export function SubjectProvider({
     if (!set) throw new Error(t("subjects.fileNotFound"));
 
     const saved = track(await updatePracticeSet(setId, set.name, rawMcqs));
-    const mcqs = savedContent(saved.content, rawMcqs);
+    const mcqs = savedContent(contentOf(saved), rawMcqs);
+    const changes = { mcqs, ...savedMeta(saved, mcqs) };
     setMcqSets(prev => ({
       ...prev,
       [subjectId]: (prev[subjectId] || []).map(s =>
-        s.id === setId ? { ...s, mcqs } : s
+        s.id === setId ? { ...s, ...changes } : s
       )
     }));
     updateSubjectMcqCount(subjectId, {
-      [subjectId]: (mcqSets[subjectId] || []).map(s => (s.id === setId ? { ...s, mcqs } : s)),
+      [subjectId]: (mcqSets[subjectId] || []).map(s => (s.id === setId ? { ...s, ...changes } : s)),
     });
   };
 
@@ -352,11 +389,12 @@ export function SubjectProvider({
     if (!set) return;
     
     // Rename only: don't re-send the file's content.
-    track(await updatePracticeSet(setId, newName));
+    const renamed = track(await updatePracticeSet(setId, newName));
+    const renamedAt = new Date(renamed.updatedAt).getTime();
     setMcqSets(prev => ({
       ...prev,
       [subjectId]: (prev[subjectId] || []).map(s =>
-        s.id === setId ? { ...s, name: newName } : s
+        s.id === setId ? { ...s, name: newName, updatedAt: renamedAt } : s
       )
     }));
   };
@@ -387,6 +425,7 @@ export function SubjectProvider({
       subjectId,
       name,
       createdAt: new Date(dbSet.createdAt).getTime(),
+      updatedAt: new Date(dbSet.updatedAt).getTime(),
       passages: savedContent(dbSet.content, initialPassages)
     };
     setReadingSets(prev => ({
@@ -402,11 +441,12 @@ export function SubjectProvider({
     if (!set) throw new Error(t("subjects.fileNotFound"));
 
     const saved = track(await updatePracticeSet(setId, set.name, rawPassages));
-    const passages = savedContent(saved.content, rawPassages);
+    const passages = savedContent(contentOf(saved), rawPassages);
+    const changes = { passages, ...savedMeta(saved, passages) };
     setReadingSets(prev => ({
       ...prev,
       [subjectId]: (prev[subjectId] || []).map(s => 
-        s.id === setId ? { ...s, passages } : s
+        s.id === setId ? { ...s, ...changes } : s
       )
     }));
   };
@@ -417,11 +457,12 @@ export function SubjectProvider({
     if (!set) return;
     
     // Rename only: don't re-send the file's content.
-    track(await updatePracticeSet(setId, newName));
+    const renamed = track(await updatePracticeSet(setId, newName));
+    const renamedAt = new Date(renamed.updatedAt).getTime();
     setReadingSets(prev => ({
       ...prev,
       [subjectId]: (prev[subjectId] || []).map(s => 
-        s.id === setId ? { ...s, name: newName } : s
+        s.id === setId ? { ...s, name: newName, updatedAt: renamedAt } : s
       )
     }));
   };
@@ -451,6 +492,7 @@ export function SubjectProvider({
       subjectId,
       name,
       createdAt: new Date(dbSet.createdAt).getTime(),
+      updatedAt: new Date(dbSet.updatedAt).getTime(),
       questions: savedContent(dbSet.content, initialQuestions)
     };
     setListeningSets(prev => ({
@@ -468,11 +510,12 @@ export function SubjectProvider({
     // Upload new images to Storage; any that can't be uploaded stay inline.
     const { content: hosted } = await hostInlineImages(rawQuestions);
     const saved = track(await updatePracticeSet(setId, set.name, hosted));
-    const questions = savedContent(saved.content, hosted);
+    const questions = savedContent(contentOf(saved), hosted);
+    const changes = { questions, ...savedMeta(saved, questions) };
     setListeningSets(prev => ({
       ...prev,
       [subjectId]: (prev[subjectId] || []).map(s => 
-        s.id === setId ? { ...s, questions } : s
+        s.id === setId ? { ...s, ...changes } : s
       )
     }));
     return questions;
@@ -484,11 +527,12 @@ export function SubjectProvider({
     if (!set) return;
     
     // Rename only: don't re-send the file's content (can be several MB of images).
-    track(await updatePracticeSet(setId, newName));
+    const renamed = track(await updatePracticeSet(setId, newName));
+    const renamedAt = new Date(renamed.updatedAt).getTime();
     setListeningSets(prev => ({
       ...prev,
       [subjectId]: (prev[subjectId] || []).map(s => 
-        s.id === setId ? { ...s, name: newName } : s
+        s.id === setId ? { ...s, name: newName, updatedAt: renamedAt } : s
       )
     }));
   };
@@ -518,6 +562,30 @@ export function SubjectProvider({
     return (readingSets[subjectId] || []).flatMap(set => set.passages);
   };
 
+  // Choosing a file starts loading its content right away, in parallel with the
+  // navigation to the page that shows it. Stable functions, like the setters they wrap.
+  const ensureSetContentRef = useRef(ensureSetContent);
+  useEffect(() => {
+    ensureSetContentRef.current = ensureSetContent;
+  });
+  const loadInBackground = (id: string | null) => {
+    if (id) ensureSetContentRef.current(id).catch(() => {
+      // The page that shows the file retries and reports the failure.
+    });
+  };
+  const selectMcqSet = useCallback((id: string | null) => {
+    setActiveMcqSetId(id);
+    loadInBackground(id);
+  }, []);
+  const selectReadingSet = useCallback((id: string | null) => {
+    setActiveReadingSetId(id);
+    loadInBackground(id);
+  }, []);
+  const selectListeningSet = useCallback((id: string | null) => {
+    setActiveListeningSetId(id);
+    loadInBackground(id);
+  }, []);
+
   // Consumers re-render only when the data or selection changes. The functions
   // only read these values (plus stable setters and refs), so the ones from the
   // render where the values last changed behave identically.
@@ -533,9 +601,9 @@ export function SubjectProvider({
         listeningSets,
         isSelectionReady,
         setActiveSubject: setActiveSubjectId,
-        setActiveMcqSet: setActiveMcqSetId,
-        setActiveReadingSet: setActiveReadingSetId,
-        setActiveListeningSet: setActiveListeningSetId,
+        setActiveMcqSet: selectMcqSet,
+        setActiveReadingSet: selectReadingSet,
+        setActiveListeningSet: selectListeningSet,
         createSubject,
         renameSubject,
         deleteSubject,
@@ -556,10 +624,12 @@ export function SubjectProvider({
         deleteListeningSet,
         getListeningSet,
         getMcqsForSubject,
-        getReadingPassagesForSubject
+        getReadingPassagesForSubject,
+        ensureSetContent,
+        loadingSetIds,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [subjects, activeSubjectId, activeMcqSetId, activeReadingSetId, activeListeningSetId, mcqSets, readingSets, listeningSets, isSelectionReady]
+    [subjects, activeSubjectId, activeMcqSetId, activeReadingSetId, activeListeningSetId, mcqSets, readingSets, listeningSets, isSelectionReady, loadingSetIds]
   );
 
   return (

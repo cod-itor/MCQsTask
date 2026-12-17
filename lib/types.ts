@@ -34,6 +34,12 @@ export interface MCQSet {
   name: string
   createdAt: number
   mcqs: MCQ[]
+  /** Item count from the server's metadata (known before the content is loaded). */
+  count?: number
+  /** Last change, epoch ms. */
+  updatedAt?: number
+  /** false until the content is loaded on demand (see ensureSetContent). Missing means loaded. */
+  contentLoaded?: boolean
 }
 
 export interface ReadingSet {
@@ -42,6 +48,12 @@ export interface ReadingSet {
   name: string
   createdAt: number
   passages: ReadingPassage[]
+  /** Item count from the server's metadata (known before the content is loaded). */
+  count?: number
+  /** Last change, epoch ms. */
+  updatedAt?: number
+  /** false until the content is loaded on demand (see ensureSetContent). Missing means loaded. */
+  contentLoaded?: boolean
 }
 
 export interface ReadingQuestion {
@@ -79,6 +91,12 @@ export interface ListeningSet {
   name: string
   createdAt: number
   questions: ListeningQuestion[]
+  /** Item count from the server's metadata (known before the content is loaded). */
+  count?: number
+  /** Last change, epoch ms. */
+  updatedAt?: number
+  /** false until the content is loaded on demand (see ensureSetContent). Missing means loaded. */
+  contentLoaded?: boolean
 }
 
 export interface ExamState {

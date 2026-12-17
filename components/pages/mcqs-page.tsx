@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { SelectSetModal } from "@/components/select-set-modal";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
+import { getSetCount } from "@/lib/set-meta";
 import type { MessageKey } from "@/lib/i18n/translate";
 
 type Category = "mcq" | "reading" | "Audio Flashcard";
@@ -131,9 +132,9 @@ export default function MCQsPage({
     const id = activeSubjectId || "";
     const sum = (lengths: number[]) => lengths.reduce((total, n) => total + n, 0);
     return {
-      mcqCount: sum((mcqSets[id] || []).map((set) => set.mcqs.length)),
-      readingCount: sum((readingSets[id] || []).map((set) => set.passages.length)),
-      listeningCount: sum((listeningSets[id] || []).map((set) => set.questions.length)),
+      mcqCount: sum((mcqSets[id] || []).map(getSetCount)),
+      readingCount: sum((readingSets[id] || []).map(getSetCount)),
+      listeningCount: sum((listeningSets[id] || []).map(getSetCount)),
     };
   }, [activeSubjectId, mcqSets, readingSets, listeningSets]);
 
@@ -154,8 +155,9 @@ export default function MCQsPage({
     setModalCategory(category);
     setModalAction(action);
     setModalOpen(true);
-    // Start loading the next page while the user picks a file.
-    routesFor(category, action).forEach((route) => router.prefetch(route));
+    // Start loading the next page while the user picks a file (the whole page: these
+    // pages have no server data, so it's safe to keep).
+    routesFor(category, action).forEach((route) => router.prefetch(route, { kind: "full" }));
   };
 
   const handleModalSelect = (isEmpty?: boolean) => {

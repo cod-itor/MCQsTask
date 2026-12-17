@@ -33,9 +33,12 @@ export async function updateSession(request: NextRequest) {
     }
   )
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  // Refreshes an expired session (writing the new cookies) and verifies the token.
+  // With asymmetric JWT signing keys this is a local signature check against the
+  // cached public keys, not a call to Supabase Auth on every request; with the legacy
+  // shared secret getClaims() falls back to a getUser() call by itself.
+  const { data } = await supabase.auth.getClaims()
+  const user = data?.claims?.sub ? data.claims : null
 
   // Protect all routes except the public ones: landing, about, sign-in/up and
   // the email confirmation flow.

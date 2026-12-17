@@ -18,6 +18,7 @@ import { useT } from "@/lib/i18n/client";
 import { rich } from "@/lib/i18n/rich";
 import { OfflineError } from "@/lib/offline/require-online";
 import { truncateName } from "@/lib/utils";
+import { getSetCount } from "@/lib/set-meta";
 
 interface SelectSetModalProps {
   open: boolean;
@@ -74,15 +75,9 @@ export function SelectSetModal({
   const title = category === "mcq" ? t("sets.chooseMcq") : category === "reading" ? t("sets.chooseReading") : t("sets.chooseListening");
   const listLabel = category === "mcq" ? t("sets.listMcq") : category === "reading" ? t("sets.listReading") : t("sets.listListening");
   const itemCount = (set: (typeof sets)[number]) => {
-    if (category === "mcq") {
-      const n = (set as any).mcqs?.length || 0;
-      return t("sets.questionCount", { count: n });
-    }
-    if (category === "reading") {
-      const n = (set as any).passages?.length || 0;
-      return t("sets.passageCount", { count: n });
-    }
-    const n = (set as any).questions?.length || 0;
+    const n = getSetCount(set);
+    if (category === "mcq") return t("sets.questionCount", { count: n });
+    if (category === "reading") return t("sets.passageCount", { count: n });
     return t("sets.wordCount", { count: n });
   };
   /** Offline: say so; otherwise the action's own message. */
@@ -96,11 +91,8 @@ export function SelectSetModal({
     } else {
       setActiveListeningSet(setId);
     }
-    const isSetEmpty = category === "mcq"
-      ? ((mcqSets[activeSubjectId] || []).find(s => s.id === setId)?.mcqs?.length === 0)
-      : category === "reading"
-        ? ((readingSets[activeSubjectId] || []).find(s => s.id === setId)?.passages?.length === 0)
-        : ((listeningSets[activeSubjectId] || []).find(s => s.id === setId)?.questions?.length === 0);
+    const selected = sets.find((s) => s.id === setId);
+    const isSetEmpty = selected ? getSetCount(selected) === 0 : false;
 
     onOpenChange(false);
     onSelect(isSetEmpty);
