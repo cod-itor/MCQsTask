@@ -106,7 +106,8 @@ export function StudyTopBar({
   const t = useT()
   const BackIcon = backIcon === "close" ? X : ArrowLeft
   return (
-    <header className="shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
+    // data-toast-anchor: toasts appear below this bar (never over the timer or progress).
+    <header data-toast-anchor className="shrink-0 border-b bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur supports-[backdrop-filter]:bg-background/80">
       <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-1.5 px-2 sm:gap-2 sm:px-4">
         <Button
           variant="ghost"

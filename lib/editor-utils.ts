@@ -57,7 +57,27 @@ export function areListsEqual<T>(a: T[], b: T[]): boolean {
   if (a === b) return true
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i] && JSON.stringify(a[i]) !== JSON.stringify(b[i])) return false
+    if (a[i] !== b[i] && !sameValue(a[i], b[i])) return false
   }
+  return true
+}
+
+/**
+ * Deep equality for plain JSON data. Key order doesn't matter: the database (jsonb)
+ * hands objects back with their keys reordered, and a saved copy must still count as
+ * equal to what was edited. Missing and undefined keys count as the same.
+ */
+function sameValue(x: unknown, y: unknown): boolean {
+  if (x === y) return true
+  if (typeof x !== "object" || typeof y !== "object" || x === null || y === null) return false
+  if (Array.isArray(x) !== Array.isArray(y)) return false
+  if (Array.isArray(x)) {
+    const ya = y as unknown[]
+    return x.length === ya.length && x.every((v, i) => sameValue(v, ya[i]))
+  }
+  const xo = x as Record<string, unknown>
+  const yo = y as Record<string, unknown>
+  const keys = new Set([...Object.keys(xo), ...Object.keys(yo)])
+  for (const k of keys) if (!sameValue(xo[k], yo[k])) return false
   return true
 }

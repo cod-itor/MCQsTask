@@ -17,6 +17,7 @@ import {
   Timer,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SelectSetModal } from "@/components/select-set-modal";
 import { NewFileDialog } from "@/components/sets/set-dialogs";
 import { editorUrlFor } from "@/components/sets/file-library";
@@ -130,7 +131,7 @@ export default function MCQsPage({
   onOpenMobileSidebar,
 }: MCQsPageProps) {
   const t = useT();
-  const { subjects, activeSubjectId, mcqSets, readingSets, listeningSets } = useSubjects();
+  const { subjects, activeSubjectId, mcqSets, readingSets, listeningSets, isSelectionReady } = useSubjects();
   const router = useRouter();
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
   // Counts only: sum the lengths instead of building flattened copies on every render.
@@ -236,6 +237,21 @@ export default function MCQsPage({
               </Button>
             }
           />
+        ) : !activeSubjectId && !isSelectionReady ? (
+          // The saved subject is restored after hydration: no "Choose a subject" flash.
+          <div role="status" aria-busy="true">
+            <span className="sr-only">{t("common.loading")}</span>
+            <div aria-hidden="true">
+              <Skeleton className="h-10 w-2/3 max-w-sm" />
+              <Skeleton className="mt-3 h-5 w-1/2 max-w-xs" />
+              <Skeleton className="mt-6 h-32 w-full rounded-3xl" />
+              <div className="mt-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <Skeleton key={i} className="h-48 rounded-3xl" />
+                ))}
+              </div>
+            </div>
+          </div>
         ) : !activeSubjectId ? (
           <EmptyPanel
             icon={FolderOpen}

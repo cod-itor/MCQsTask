@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -180,6 +181,21 @@ export function FileLibrary() {
           </Button>
         }
       />
+    );
+  }
+
+  // The saved subject is restored after hydration: show the page's shape, not "Choose a subject".
+  if (!subject && !ctx.isSelectionReady) {
+    return (
+      <div role="status" aria-busy="true">
+        <span className="sr-only">{t("common.loading")}</span>
+        <div aria-hidden="true">
+          <Skeleton className="h-5 w-40" />
+          <Skeleton className="mt-3 h-9 w-48" />
+          <Skeleton className="mt-6 h-11 w-full rounded-xl" />
+          <Skeleton className="mt-4 h-64 w-full rounded-2xl" />
+        </div>
+      </div>
     );
   }
 

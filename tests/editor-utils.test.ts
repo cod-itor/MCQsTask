@@ -34,6 +34,16 @@ describe("getPayloadSizeError", () => {
 })
 
 describe("areListsEqual", () => {
+  it("ignores key order (the database returns jsonb keys reordered)", () => {
+    const edited = [{ id: "1", q: "Word", a: "Answer" }]
+    const saved = [{ a: "Answer", q: "Word", id: "1" }]
+    expect(areListsEqual(edited, saved)).toBe(true)
+    expect(areListsEqual(edited, [{ a: "Other", q: "Word", id: "1" }])).toBe(false)
+  })
+  it("treats a missing key and an undefined one as equal", () => {
+    expect(areListsEqual([{ id: "1", imageUrl: undefined }], [{ id: "1" }])).toBe(true)
+  })
+
   it("true for the same reference", () => {
     const a = [{ x: 1 }]
     expect(areListsEqual(a, a)).toBe(true)
@@ -48,15 +58,15 @@ describe("areListsEqual", () => {
   it("false for different lengths", () => {
     expect(areListsEqual([{ x: 1 }], [{ x: 1 }, { x: 2 }])).toBe(false)
   })
-  it("only serialises changed items", () => {
-    const shared1 = { big: "a".repeat(100) }
-    const shared2 = { big: "b".repeat(100) }
+  it("only compares changed items", () => {
+    // Unchanged items keep their identity: they must not even be read.
+    const untouchable = () =>
+      new Proxy({ big: "x" }, { get: () => { throw new Error("read an unchanged item") }, ownKeys: () => { throw new Error("read an unchanged item") } })
+    const shared1 = untouchable()
+    const shared2 = untouchable()
     const a = [shared1, { x: 1 }, shared2]
     const b = [shared1, { x: 1 }, shared2]
-    const spy = vi.spyOn(JSON, "stringify")
     expect(areListsEqual(a, b)).toBe(true)
-    // only index 1 differs by reference: 2 stringify calls (one per side)
-    expect(spy).toHaveBeenCalledTimes(2)
-    expect(spy.mock.calls.map((c) => c[0])).toEqual([{ x: 1 }, { x: 1 }])
+    expect(areListsEqual(a, [shared1, { x: 2 }, shared2])).toBe(false)
   })
 })
