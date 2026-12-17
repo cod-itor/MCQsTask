@@ -19,6 +19,7 @@ import {
 } from "@/components/editor/editor-shell";
 import { useEditorSelection } from "@/components/editor/editor-split";
 import { ImportSheet } from "@/components/editor/import-sheet";
+import type { ImportFlow } from "@/components/ai-import/create-with-ai";
 import { parseListeningJSONFile, exportListeningToJSON } from "@/lib/listening-file-handler";
 import { saveErrorMessage } from "@/lib/save-error";
 import { toast } from "sonner";
@@ -66,6 +67,8 @@ export function ListeningEditorPage({ darkMode, onBack }: ListeningEditorPagePro
   const [lastValidQuestions, setLastValidQuestions] = useState<ListeningQuestion[]>([]);
   const [view, setView] = useState<EditorView>("visual");
   const [importOpen, setImportOpen] = useState(false);
+  // Set when the page was opened for "Create with AI" or "Paste" (?import=ai|paste).
+  const [importFlow, setImportFlow] = useState<ImportFlow | undefined>(undefined);
   const [pendingImportQuestions, setPendingImportQuestions] = useState<ListeningQuestion[]>([]);
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -79,7 +82,10 @@ export function ListeningEditorPage({ darkMode, onBack }: ListeningEditorPagePro
 
   // Warn before a refresh or tab close loses unsaved edits.
   useUnsavedChangesWarning(hasUnsavedChanges);
-  useImportFromUrl(Boolean(activeSubjectId && activeListeningSetId && currentSet) && contentLoaded, () => setImportOpen(true));
+  useImportFromUrl(Boolean(activeSubjectId && activeListeningSetId && currentSet) && contentLoaded, (flow) => {
+    setImportFlow(flow === "file" ? undefined : flow);
+    setImportOpen(true);
+  });
 
   // Reloads when another file is opened, or once its content has loaded.
   // (Not on every save: the saved list is applied below, keeping edits made while saving.)
@@ -370,7 +376,12 @@ export function ListeningEditorPage({ darkMode, onBack }: ListeningEditorPagePro
 
       <ImportSheet
         open={importOpen}
-        onOpenChange={setImportOpen}
+        onOpenChange={(isOpen) => {
+          setImportOpen(isOpen);
+          // Opened again from the menu: start from the choices.
+          if (!isOpen) setImportFlow(undefined);
+        }}
+        initialFlow={importFlow}
         category="Audio Flashcard"
         onFile={handleImportFile}
         pendingItems={pendingImportQuestions}

@@ -19,6 +19,7 @@ import {
 } from "@/components/editor/editor-shell";
 import { useEditorSelection } from "@/components/editor/editor-split";
 import { ImportSheet } from "@/components/editor/import-sheet";
+import type { ImportFlow } from "@/components/ai-import/create-with-ai";
 import { parseJSONFile, exportMCQsToJSON } from "@/lib/mcq-file-handler";
 import { saveErrorMessage } from "@/lib/save-error";
 import { toast } from "sonner";
@@ -68,6 +69,8 @@ export function MCQEditorPage({ darkMode, onBack }: MCQEditorPageProps) {
   const [lastValidMcqs, setLastValidMcqs] = useState<MCQ[]>([]);
   const [view, setView] = useState<EditorView>("visual");
   const [importOpen, setImportOpen] = useState(false);
+  // Set when the page was opened for "Create with AI" or "Paste" (?import=ai|paste).
+  const [importFlow, setImportFlow] = useState<ImportFlow | undefined>(undefined);
   const [pendingImportMcqs, setPendingImportMcqs] = useState<MCQ[]>([]);
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -81,7 +84,10 @@ export function MCQEditorPage({ darkMode, onBack }: MCQEditorPageProps) {
 
   // Warn before a refresh or tab close loses unsaved edits.
   useUnsavedChangesWarning(hasUnsavedChanges);
-  useImportFromUrl(Boolean(activeSubjectId && activeMcqSetId && currentSet) && contentLoaded, () => setImportOpen(true));
+  useImportFromUrl(Boolean(activeSubjectId && activeMcqSetId && currentSet) && contentLoaded, (flow) => {
+    setImportFlow(flow === "file" ? undefined : flow);
+    setImportOpen(true);
+  });
 
   useEffect(() => {
     if (activeSubjectId && activeMcqSetId) {
@@ -362,7 +368,12 @@ export function MCQEditorPage({ darkMode, onBack }: MCQEditorPageProps) {
 
       <ImportSheet
         open={importOpen}
-        onOpenChange={setImportOpen}
+        onOpenChange={(isOpen) => {
+          setImportOpen(isOpen);
+          // Opened again from the menu: start from the choices.
+          if (!isOpen) setImportFlow(undefined);
+        }}
+        initialFlow={importFlow}
         category="mcq"
         onFile={handleImportFile}
         pendingItems={pendingImportMcqs}

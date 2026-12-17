@@ -9,7 +9,7 @@ export const workspace = {
   "editorUi.viewJson": "JSON",
   "editorUi.switchToVisual": "Switch to visual editor",
   "editorUi.switchToJson": "Switch to JSON editor",
-  "editorUi.importMenu": "Import JSON file…",
+  "editorUi.importMenu": "Create with AI or import…",
   "editorUi.loadingContent": "Loading this file…",
 
   // List and detail
@@ -55,8 +55,8 @@ export const workspace = {
   "editorUi.tipMemoryPlaceholder": "A trick to remember it…",
 
   // Import panel
-  "editorUi.importTitle": "Import a JSON file",
-  "editorUi.importDescription": "Drop a file or choose one. Nothing is saved until you press Save.",
+  "editorUi.importTitle": "Add questions",
+  "editorUi.importDescription": "Let AI write them, paste your own, or import a file. Nothing is saved until you press Save.",
   "editorUi.dropHere": "Drop a .json file here",
   "editorUi.dropActive": "Drop to import",
   "editorUi.dropOr": "or",

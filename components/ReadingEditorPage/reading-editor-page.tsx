@@ -20,6 +20,7 @@ import {
 } from "@/components/editor/editor-shell";
 import { useEditorSelection } from "@/components/editor/editor-split";
 import { ImportSheet } from "@/components/editor/import-sheet";
+import type { ImportFlow } from "@/components/ai-import/create-with-ai";
 import { parseReadingJSONFile, exportReadingToJSON } from "@/lib/reading-file-handler";
 import { saveErrorMessage } from "@/lib/save-error";
 import { toast } from "sonner";
@@ -77,6 +78,8 @@ export function ReadingEditorPage({ darkMode, onBack }: ReadingEditorPageProps) 
   const [lastValidPassages, setLastValidPassages] = useState<ReadingPassage[]>([]);
   const [view, setView] = useState<EditorView>("visual");
   const [importOpen, setImportOpen] = useState(false);
+  // Set when the page was opened for "Create with AI" or "Paste" (?import=ai|paste).
+  const [importFlow, setImportFlow] = useState<ImportFlow | undefined>(undefined);
   const [pendingImportPassages, setPendingImportPassages] = useState<ReadingPassage[]>([]);
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -90,7 +93,10 @@ export function ReadingEditorPage({ darkMode, onBack }: ReadingEditorPageProps) 
 
   // Warn before a refresh or tab close loses unsaved edits.
   useUnsavedChangesWarning(hasUnsavedChanges);
-  useImportFromUrl(Boolean(activeSubjectId && activeReadingSetId && currentSet) && contentLoaded, () => setImportOpen(true));
+  useImportFromUrl(Boolean(activeSubjectId && activeReadingSetId && currentSet) && contentLoaded, (flow) => {
+    setImportFlow(flow === "file" ? undefined : flow);
+    setImportOpen(true);
+  });
 
   useEffect(() => {
     if (activeSubjectId && activeReadingSetId) {
@@ -370,7 +376,12 @@ export function ReadingEditorPage({ darkMode, onBack }: ReadingEditorPageProps) 
 
       <ImportSheet
         open={importOpen}
-        onOpenChange={setImportOpen}
+        onOpenChange={(isOpen) => {
+          setImportOpen(isOpen);
+          // Opened again from the menu: start from the choices.
+          if (!isOpen) setImportFlow(undefined);
+        }}
+        initialFlow={importFlow}
         category="reading"
         onFile={handleImportFile}
         pendingItems={pendingImportPassages}

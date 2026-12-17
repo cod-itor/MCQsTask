@@ -17,6 +17,7 @@ import { share } from "./en/share"
 import { save } from "./en/save"
 import { workspace } from "./en/workspace"
 import { files } from "./en/files"
+import { aiImport } from "./en/aiImport"
 
 export const en = {
   ...common,
@@ -31,6 +32,7 @@ export const en = {
   ...save,
   ...workspace,
   ...files,
+  ...aiImport,
 }
 
 export type MessageKey = keyof typeof en

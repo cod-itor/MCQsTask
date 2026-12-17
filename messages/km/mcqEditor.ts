@@ -11,7 +11,7 @@ export const mcqEditor: Record<keyof typeof en, string> = {
   "mcqEditor.backToDashboard": "ត្រឡប់ទៅផ្ទាំងគ្រប់គ្រង",
   "mcqEditor.emptyTitle": "មិនទាន់មានសំណួរនៅឡើយ",
   "mcqEditor.emptyBody": "នាំចូលឯកសារ JSON បន្ថែមសំណួរម្ដងមួយៗ ឬផ្ទុកឧទាហរណ៍ដើម្បីមើលទម្រង់។",
-  "mcqEditor.importJsonFile": "នាំចូលឯកសារ JSON",
+  "mcqEditor.importJsonFile": "បង្កើតដោយ AI ឬនាំចូល",
   "mcqEditor.addManually": "បន្ថែមដោយដៃ",
   "mcqEditor.loadExample": "ផ្ទុកឧទាហរណ៍",
   "mcqEditor.addQuestion": "បន្ថែមសំណួរ",
