@@ -24,6 +24,40 @@ interface HowToImportModalProps {
 
 export function HowToImportModal({ category, compact = false }: HowToImportModalProps) {
   const t = useT();
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          className={cn(
+            "h-11 gap-2 text-blue-700 hover:bg-blue-500/10 hover:text-blue-800 md:h-9 dark:text-blue-300 dark:hover:text-blue-200",
+            compact && "w-11 px-0 sm:w-auto sm:px-3"
+          )}
+          title={compact ? t("importHelp.button") : undefined}
+        >
+          <HelpCircle aria-hidden="true" />
+          <span className={compact ? "sr-only sm:not-sr-only" : undefined}>{t("importHelp.button")}</span>
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[85vh] w-[calc(100%-2rem)] overflow-y-auto overscroll-contain sm:max-w-2xl supports-[height:100dvh]:max-h-[85dvh]">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-xl">
+            <HelpCircle className="size-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            {t("importHelp.title")}
+          </DialogTitle>
+          <DialogDescription>
+            {t("importHelp.description")}
+          </DialogDescription>
+        </DialogHeader>
+        <ImportFormatHelp category={category} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The file format example and the AI prompt. Shown inline in the import panel and in the help dialog. */
+export function ImportFormatHelp({ category }: { category: HowToImportModalProps["category"] }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   const [showAIInstructions, setShowAIInstructions] = useState(false);
   const aiPanelId = useId();
@@ -65,95 +99,68 @@ export function HowToImportModal({ category, compact = false }: HowToImportModal
   };
 
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          className={cn(
-            "h-11 gap-2 text-blue-700 hover:bg-blue-500/10 hover:text-blue-800 md:h-9 dark:text-blue-300 dark:hover:text-blue-200",
-            compact && "w-11 px-0 sm:w-auto sm:px-3"
-          )}
-          title={compact ? t("importHelp.button") : undefined}
+    <div className="min-w-0 space-y-6 py-2">
+      <div className="min-w-0">
+        <h3 className="mb-2 text-sm font-semibold">{t("importHelp.example", { format: details.title })}</h3>
+        <pre className="overflow-x-auto rounded-lg border bg-muted p-4 font-mono text-sm text-emerald-700 dark:bg-background dark:text-emerald-400">
+          {details.format}
+        </pre>
+      </div>
+
+      <div className="rounded-xl border bg-muted/40">
+        <button
+          type="button"
+          aria-expanded={showAIInstructions}
+          aria-controls={aiPanelId}
+          className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl p-4 text-left font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          onClick={() => setShowAIInstructions(!showAIInstructions)}
         >
-          <HelpCircle aria-hidden="true" />
-          <span className={compact ? "sr-only sm:not-sr-only" : undefined}>{t("importHelp.button")}</span>
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="max-h-[85vh] w-[calc(100%-2rem)] overflow-y-auto overscroll-contain sm:max-w-2xl supports-[height:100dvh]:max-h-[85dvh]">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-xl">
-            <HelpCircle className="size-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-            {t("importHelp.title")}
-          </DialogTitle>
-          <DialogDescription>
-            {t("importHelp.description")}
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="min-w-0 space-y-6 py-2">
-          <div className="min-w-0">
-            <h3 className="mb-2 text-sm font-semibold">{t("importHelp.example", { format: details.title })}</h3>
-            <pre className="overflow-x-auto rounded-lg border bg-muted p-4 font-mono text-sm text-emerald-700 dark:bg-background dark:text-emerald-400">
-              {details.format}
-            </pre>
-          </div>
-
-          <div className="rounded-xl border bg-muted/40">
-            <button
-              type="button"
-              aria-expanded={showAIInstructions}
-              aria-controls={aiPanelId}
-              className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl p-4 text-left font-semibold outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              onClick={() => setShowAIInstructions(!showAIInstructions)}
-            >
-              <span className="flex items-center gap-2">
-                <Sparkles className="size-5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
-                {t("importHelp.aiTitle")}
-              </span>
-              <ChevronDown
-                className={cn(
-                  "size-5 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none",
-                  showAIInstructions && "rotate-180"
-                )}
-                aria-hidden="true"
-              />
-            </button>
-
-            {showAIInstructions && (
-              <div id={aiPanelId} className="px-4 pb-4 text-sm text-muted-foreground">
-                <p className="mb-4 leading-relaxed">
-                  {rich(t("importHelp.aiBody"), {
-                    ext: <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">.json</code>,
-                  })}
-                </p>
-
-                <div className="relative">
-                  <p className="rounded-lg border bg-background p-4 pr-14 leading-relaxed break-words text-foreground">
-                    {details.prompt}
-                  </p>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    onClick={handleCopyPrompt}
-                    className="absolute top-1.5 right-1.5 size-11 md:size-9"
-                    aria-label={copied ? t("importHelp.promptCopied") : t("importHelp.copyPrompt")}
-                    title={t("importHelp.copyPrompt")}
-                  >
-                    {copied ? (
-                      <Check className="text-success" aria-hidden="true" />
-                    ) : (
-                      <Copy className="text-muted-foreground" aria-hidden="true" />
-                    )}
-                  </Button>
-                  <span aria-live="polite" className="sr-only">
-                    {copied ? t("importHelp.promptCopiedLive") : ""}
-                  </span>
-                </div>
-              </div>
+          <span className="flex items-center gap-2">
+            <Sparkles className="size-5 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+            {t("importHelp.aiTitle")}
+          </span>
+          <ChevronDown
+            className={cn(
+              "size-5 shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none",
+              showAIInstructions && "rotate-180"
             )}
+            aria-hidden="true"
+          />
+        </button>
+
+        {showAIInstructions && (
+          <div id={aiPanelId} className="px-4 pb-4 text-sm text-muted-foreground">
+            <p className="mb-4 leading-relaxed">
+              {rich(t("importHelp.aiBody"), {
+                ext: <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">.json</code>,
+              })}
+            </p>
+
+            <div className="relative">
+              <p className="rounded-lg border bg-background p-4 pr-14 leading-relaxed break-words text-foreground">
+                {details.prompt}
+              </p>
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={handleCopyPrompt}
+                className="absolute top-1.5 right-1.5 size-11 md:size-9"
+                aria-label={copied ? t("importHelp.promptCopied") : t("importHelp.copyPrompt")}
+                title={t("importHelp.copyPrompt")}
+              >
+                {copied ? (
+                  <Check className="text-success" aria-hidden="true" />
+                ) : (
+                  <Copy className="text-muted-foreground" aria-hidden="true" />
+                )}
+              </Button>
+              <span aria-live="polite" className="sr-only">
+                {copied ? t("importHelp.promptCopiedLive") : ""}
+              </span>
+            </div>
           </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+        )}
+      </div>
+    </div>
   );
 }

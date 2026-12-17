@@ -17,6 +17,7 @@ import { progress } from "./en/progress"
 import { review } from "./en/review"
 import { share } from "./en/share"
 import { save } from "./en/save"
+import { workspace } from "./en/workspace"
 
 export const en = {
   ...common,
@@ -31,6 +32,7 @@ export const en = {
   ...review,
   ...share,
   ...save,
+  ...workspace,
 }
 
 export type MessageKey = keyof typeof en

@@ -1,20 +1,211 @@
 "use client";
 
-import { useState, useCallback, useEffect, useId } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
+import { FormAlert } from "@/components/auth/form-alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { FormAlert } from "@/components/auth/form-alert";
-import { X, Plus, ChevronLeft, ChevronRight, Check, Pencil, PlusCircle } from "lucide-react";
+import { TipFields } from "@/components/editor/fields";
 import { cn } from "@/lib/utils";
 import type { MCQ } from "@/lib/types";
 import { useT } from "@/lib/i18n/client";
 
-// Convert index to letter (0 -> A, 1 -> B, etc.)
-const indexToLetter = (index: number): string => {
-  return String.fromCharCode(65 + index);
-};
+/** 0 → "A", 1 → "B", … */
+export const indexToLetter = (index: number): string => String.fromCharCode(65 + index);
+
+const MAX_OPTIONS = 26;
+const MIN_OPTIONS = 2;
+
+/** A new, empty question: four options, the first marked correct until the author picks one. */
+export const blankMcq = (): MCQ => ({
+  id: crypto.randomUUID(),
+  q: "",
+  opts: ["", "", "", ""],
+  answer: 0,
+});
+
+interface QuestionFormProps {
+  value: MCQ;
+  /** Called on every edit with the updated question (edits apply straight away). */
+  onChange: (mcq: MCQ) => void;
+  /** Focus the question field when the form opens (a just-added question). */
+  autoFocus?: boolean;
+}
+
+/**
+ * Edits one multiple-choice question in place. Used for new and existing questions,
+ * so options, labels and the correct-answer toggle are the same everywhere.
+ */
+export function QuestionForm({ value, onChange, autoFocus = false }: QuestionFormProps) {
+  const t = useT();
+  const fieldId = useId();
+  const questionRef = useRef<HTMLTextAreaElement>(null);
+  const optionRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const focusOptionRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (autoFocus) questionRef.current?.focus();
+  }, [autoFocus]);
+
+  // After "Add option", move focus into the new field.
+  useEffect(() => {
+    if (focusOptionRef.current !== null) {
+      optionRefs.current[focusOptionRef.current]?.focus();
+      focusOptionRef.current = null;
+    }
+  }, [value.opts.length]);
+
+  const update = (patch: Partial<MCQ>) => {
+    const next = { ...value, ...patch };
+    // Leave out empty optional fields, as saving always did.
+    for (const key of ["explanation", "easy", "keywords", "memory"] as const) {
+      if (key in patch && !next[key]) delete next[key];
+    }
+    onChange(next);
+  };
+
+  const setOption = (index: number, text: string) => {
+    const opts = [...value.opts];
+    opts[index] = text;
+    update({ opts });
+  };
+
+  const addOption = () => {
+    if (value.opts.length >= MAX_OPTIONS) return;
+    focusOptionRef.current = value.opts.length;
+    update({ opts: [...value.opts, ""] });
+  };
+
+  const removeOption = (index: number) => {
+    if (value.opts.length <= MIN_OPTIONS) return;
+    const opts = value.opts.filter((_, i) => i !== index);
+    // Keep the same option marked correct: removing one above it shifts it up.
+    let answer = value.answer;
+    if (index < answer) answer -= 1;
+    answer = Math.min(answer, opts.length - 1);
+    update({ opts, answer });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Question */}
+      <div className="space-y-2">
+        <Label htmlFor={`${fieldId}-question`} className="text-sm font-semibold">
+          {t("mcqEditor.question")}
+        </Label>
+        <Textarea
+          ref={questionRef}
+          id={`${fieldId}-question`}
+          value={value.q}
+          onChange={(e) => update({ q: e.target.value })}
+          placeholder={t("mcqEditor.questionPlaceholder")}
+          className="min-h-24 resize-y text-base break-words"
+          rows={3}
+        />
+      </div>
+
+      {/* Options */}
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-semibold">{t("mcqEditor.answerOptions")}</legend>
+        <p className="text-sm text-muted-foreground">{t("mcqEditor.tapLetterHint")}</p>
+        <ul className="space-y-2">
+          {value.opts.map((opt, index) => {
+            const isCorrect = value.answer === index;
+            const label = indexToLetter(index);
+            return (
+              <li key={index} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => update({ answer: index })}
+                  aria-label={t("mcqEditor.markOptionCorrect", { label })}
+                  aria-pressed={isCorrect}
+                  title={t("mcqEditor.markCorrect")}
+                  className={cn(
+                    "flex size-11 shrink-0 items-center justify-center rounded-lg border text-base font-bold transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    isCorrect
+                      ? "border-transparent bg-green-700 text-white"
+                      : "bg-muted text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                  )}
+                >
+                  {isCorrect ? <Check className="size-5" aria-hidden="true" /> : label}
+                </button>
+                <div className="relative min-w-0 flex-1">
+                  <Input
+                    ref={(el) => {
+                      optionRefs.current[index] = el;
+                    }}
+                    value={opt}
+                    onChange={(e) => setOption(index, e.target.value)}
+                    onKeyDown={(e) => {
+                      // Enter in the last option adds another one.
+                      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && index === value.opts.length - 1) {
+                        e.preventDefault();
+                        addOption();
+                      }
+                    }}
+                    placeholder={t("mcqEditor.option", { label })}
+                    aria-label={t(isCorrect ? "mcqEditor.optionCorrect" : "mcqEditor.option", { label })}
+                    className={cn(
+                      "h-11 text-base md:text-sm",
+                      isCorrect && "border-green-700/60 pr-20 dark:border-green-500/60"
+                    )}
+                  />
+                  {isCorrect && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded bg-success/10 px-1.5 py-0.5 text-xs font-semibold text-success"
+                    >
+                      {t("editorUi.correct")}
+                    </span>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => removeOption(index)}
+                  disabled={value.opts.length <= MIN_OPTIONS}
+                  aria-label={t("mcqEditor.removeOptionLabel", { label })}
+                  title={
+                    value.opts.length <= MIN_OPTIONS ? t("mcqEditor.needTwoOptions") : t("mcqEditor.removeOption")
+                  }
+                  className="size-11 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+        {value.opts.length < MAX_OPTIONS && (
+          <Button variant="outline" onClick={addOption} className="h-11 w-full border-dashed md:h-9">
+            <Plus aria-hidden="true" />
+            {t("mcqEditor.addOptionLabel", { label: indexToLetter(value.opts.length) })}
+          </Button>
+        )}
+      </fieldset>
+
+      {/* Explanation */}
+      <div className="space-y-2">
+        <Label htmlFor={`${fieldId}-explanation`} className="text-sm font-semibold">
+          {t("mcqEditor.explanation")}{" "}
+          <span className="font-normal text-muted-foreground">{t("mcqEditor.optional")}</span>
+        </Label>
+        <Textarea
+          id={`${fieldId}-explanation`}
+          value={value.explanation ?? ""}
+          onChange={(e) => update({ explanation: e.target.value })}
+          placeholder={t("mcqEditor.explanationPlaceholder")}
+          className="min-h-20 resize-y text-base break-words md:text-sm"
+          rows={3}
+        />
+      </div>
+
+      <TipFields value={value} onChange={(field, text) => update({ [field]: text })} />
+    </div>
+  );
+}
 
 interface QuestionEditorProps {
   mode: "add" | "edit";
@@ -27,228 +218,41 @@ interface QuestionEditorProps {
   totalQuestions?: number;
   onNext?: () => void;
   onPrevious?: () => void;
+  /** Accepted for compatibility; previous / next cover navigation. */
   onJumpTo?: (questionNumber: number) => void;
 }
 
-interface QuestionNavigatorProps {
-  questionNumber: number;
-  totalQuestions: number;
-  onPrevious?: () => void;
-  onNext?: () => void;
-  onJumpTo: (questionNumber: number) => void;
-  darkMode: boolean;
-}
-
-function QuestionNavigator({
-  questionNumber,
-  totalQuestions,
-  onPrevious,
-  onNext,
-  onJumpTo,
-}: QuestionNavigatorProps) {
-  const t = useT();
-  const [inputValue, setInputValue] = useState(questionNumber.toString());
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    setInputValue(questionNumber.toString());
-    setError("");
-  }, [questionNumber]);
-
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    // Allow only numbers
-    if (value === "" || /^\d+$/.test(value)) {
-      setInputValue(value);
-      setError("");
-    }
-  };
-
-  const handleInputBlur = () => {
-    if (inputValue === "") {
-      setInputValue(questionNumber.toString());
-      return;
-    }
-
-    const num = parseInt(inputValue, 10);
-
-    if (isNaN(num) || num < 1) {
-      setError(t("mcqEditor.minIsOne"));
-      setInputValue(questionNumber.toString());
-      setTimeout(() => setError(""), 2000);
-      return;
-    }
-
-    if (num > totalQuestions) {
-      setError(t("mcqEditor.maxIs", { max: totalQuestions }));
-      setInputValue(questionNumber.toString());
-      setTimeout(() => setError(""), 2000);
-      return;
-    }
-
-    if (num !== questionNumber) {
-      onJumpTo(num);
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      e.currentTarget.blur();
-    }
-  };
-
-  return (
-    <nav aria-label={t("mcqEditor.questionNavigation")} className="flex flex-col items-center gap-2">
-      <div className="flex items-center justify-center gap-2">
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={onPrevious}
-          disabled={!onPrevious || questionNumber === 1}
-          aria-label={t("mcqEditor.previousQuestion")}
-          className="size-11 md:size-9"
-        >
-          <ChevronLeft aria-hidden="true" />
-        </Button>
-
-        <div className="flex items-center gap-2">
-          <Input
-            type="text"
-            inputMode="numeric"
-            aria-label={t("mcqEditor.goToQuestion", { total: totalQuestions })}
-            value={inputValue}
-            onChange={handleInputChange}
-            onBlur={handleInputBlur}
-            onKeyDown={handleKeyDown}
-            className="h-11 w-16 text-center text-base font-medium tabular-nums md:h-9 md:text-sm"
-          />
-          <span className="text-sm font-medium text-muted-foreground tabular-nums">
-            {t("mcqEditor.ofTotal", { total: totalQuestions })}
-          </span>
-        </div>
-
-        <Button
-          variant="outline"
-          size="icon"
-          onClick={onNext}
-          disabled={!onNext || questionNumber === totalQuestions}
-          aria-label={t("mcqEditor.nextQuestion")}
-          className="size-11 md:size-9"
-        >
-          <ChevronRight aria-hidden="true" />
-        </Button>
-      </div>
-
-      <p aria-live="polite" className="min-h-5 text-xs font-medium text-destructive dark:text-red-400">
-        {error}
-      </p>
-    </nav>
-  );
-}
-
+/**
+ * One question in a card with Cancel and Save, for editing outside the editor page
+ * (practice mode edits the current question this way). Uses the same form.
+ */
 export function QuestionEditor({
   mode,
   initialData,
   onSave,
   onCancel,
-  darkMode,
   questionNumber,
   totalQuestions,
   onNext,
   onPrevious,
-  onJumpTo,
 }: QuestionEditorProps) {
   const t = useT();
-  const [question, setQuestion] = useState("");
-  const [options, setOptions] = useState<string[]>(["", "", "", ""]);
-  const [correctAnswer, setCorrectAnswer] = useState(0);
-  const [explanation, setExplanation] = useState("");
-  const [easy, setEasy] = useState("");
-  const [keywords, setKeywords] = useState("");
-  const [memory, setMemory] = useState("");
+  const [draft, setDraft] = useState<MCQ>(() => (initialData ? { ...initialData, opts: [...initialData.opts] } : blankMcq()));
   const [error, setError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
-  const fieldId = useId();
-
-  useEffect(() => {
-    if (mode === "edit" && initialData) {
-      setQuestion(initialData.q);
-      setOptions([...initialData.opts]);
-      setCorrectAnswer(initialData.answer);
-      setExplanation(initialData.explanation || "");
-      setEasy(initialData.easy || "");
-      setKeywords(initialData.keywords || "");
-      setMemory(initialData.memory || "");
-    } else {
-      setQuestion("");
-      setOptions(["", "", "", ""]);
-      setCorrectAnswer(0);
-      setExplanation("");
-      setEasy("");
-      setKeywords("");
-      setMemory("");
-    }
-    setError("");
-  }, [mode, initialData, questionNumber]);
-
-  const handleAddOption = useCallback(() => {
-    if (options.length < 26) {
-      setOptions((prev) => [...prev, ""]);
-    }
-  }, [options.length]);
-
-  const handleRemoveOption = useCallback((index: number) => {
-    if (options.length <= 2) return;
-    const newLength = options.length - 1;
-    setOptions((prev) => prev.filter((_, i) => i !== index));
-    // Keep the same option marked as correct: removing an option above it shifts it up.
-    setCorrectAnswer((curr) => {
-      if (index < curr) return curr - 1;
-      return Math.min(curr, newLength - 1);
-    });
-  }, [options.length]);
-
-  const handleOptionChange = useCallback((index: number, value: string) => {
-    setOptions((prev) => {
-      const newOptions = [...prev];
-      newOptions[index] = value;
-      return newOptions;
-    });
-  }, []);
+  const titleId = useId();
 
   const handleSubmit = async () => {
     if (isSaving) return;
     setError("");
-
-    if (!question.trim()) {
-      setError(t("mcqEditor.errQuestionRequired"));
-      return;
-    }
-
-    if (options.some((opt) => !opt.trim())) {
-      setError(t("mcqEditor.errOptionsEmpty"));
-      return;
-    }
-
-    if (correctAnswer < 0 || correctAnswer >= options.length) {
-      setError(t("mcqEditor.errInvalidAnswer"));
-      return;
-    }
-
-    const mcq: MCQ = {
-      id: initialData?.id || `mcq-${Date.now()}-${Math.random()}`,
-      q: question,
-      opts: options,
-      answer: correctAnswer,
-      explanation: explanation || undefined,
-      easy: easy || undefined,
-      keywords: keywords || undefined,
-      memory: memory || undefined,
-    };
-
+    if (!draft.q.trim()) return setError(t("mcqEditor.errQuestionRequired"));
+    if (draft.opts.some((opt) => !opt.trim())) return setError(t("mcqEditor.errOptionsEmpty"));
+    if (draft.answer < 0 || draft.answer >= draft.opts.length) return setError(t("mcqEditor.errInvalidAnswer"));
     setIsSaving(true);
     try {
-      await onSave(mcq);
+      // Cleared optional fields are sent as undefined, so a caller that merges
+      // with the saved question still clears them.
+      await onSave({ explanation: undefined, easy: undefined, keywords: undefined, memory: undefined, ...draft });
     } catch {
       setError(t("mcqEditor.errSaveQuestion"));
     } finally {
@@ -256,213 +260,54 @@ export function QuestionEditor({
     }
   };
 
-  const buttonLabel = mode === "add" ? t("mcqEditor.addQuestion") : t("mcqEditor.applyChanges");
-  const headerTitle =
-    mode === "add"
-      ? t("mcqEditor.addNewQuestion")
-      : t("mcqEditor.editingQuestion", { number: questionNumber || "" });
-  const HeaderIcon = mode === "add" ? PlusCircle : Pencil;
-
   return (
-    <section
-      aria-labelledby={`${fieldId}-title`}
-      className="mx-auto w-full max-w-4xl rounded-xl border bg-card text-card-foreground shadow-sm"
-    >
-      <div className="space-y-4 border-b px-4 py-4 sm:px-6">
-        {/* Top row: title and close button */}
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <span
-              aria-hidden="true"
-              className={cn(
-                "flex size-9 shrink-0 items-center justify-center rounded-lg",
-                mode === "add"
-                  ? "bg-success/10 text-success"
-                  : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
-              )}
-            >
-              <HeaderIcon className="size-4" />
-            </span>
-            <h2 id={`${fieldId}-title`} className="min-w-0 text-lg font-semibold leading-tight break-words">
-              {headerTitle}
-            </h2>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={onCancel}
-            aria-label={t("mcqEditor.closeEditor")}
-            className="size-11 shrink-0 text-muted-foreground hover:text-foreground md:size-9"
-          >
-            <X className="size-5" aria-hidden="true" />
-          </Button>
-        </div>
-
-        {/* Navigation: only shown when needed */}
-        {questionNumber &&
-          totalQuestions &&
-          (totalQuestions > 1 || mode === "edit") && (
-            <QuestionNavigator
-              questionNumber={questionNumber}
-              totalQuestions={totalQuestions}
-              onPrevious={onPrevious}
-              onNext={onNext}
-              onJumpTo={onJumpTo || (() => {})}
-              darkMode={darkMode}
-            />
-          )}
-      </div>
-
-      <div className="space-y-8 px-4 py-6 sm:px-6">
-        {/* Question */}
-        <div className="space-y-2">
-          <Label htmlFor={`${fieldId}-question`} className="text-sm font-semibold">
-            {t("mcqEditor.question")}
-          </Label>
-          <Textarea
-            id={`${fieldId}-question`}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder={t("mcqEditor.questionPlaceholder")}
-            aria-invalid={error === t("mcqEditor.errQuestionRequired") ? true : undefined}
-            className="min-h-[100px] resize-y text-base break-words"
-            rows={4}
-          />
-        </div>
-
-        {/* Options */}
-        <fieldset className="space-y-3">
-          <legend className="mb-1 text-sm font-semibold">{t("mcqEditor.answerOptions")}</legend>
-          <p className="text-sm text-muted-foreground">
-            {t("mcqEditor.tapLetterHint")}
-          </p>
-          <div className="space-y-3">
-            {options.map((opt, index) => {
-              const isCorrect = correctAnswer === index;
-              return (
-                <div key={index} className="group flex items-start gap-2 sm:gap-3">
-                  {/* Letter badge: marks the correct answer */}
-                  <button
-                    type="button"
-                    onClick={() => setCorrectAnswer(index)}
-                    className={cn(
-                      "flex size-11 shrink-0 items-center justify-center rounded-lg border text-base font-bold transition-colors duration-150 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                      isCorrect
-                        ? "border-transparent bg-green-700 text-white"
-                        : "bg-muted text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                    )}
-                    title={t("mcqEditor.markCorrect")}
-                    aria-label={t("mcqEditor.markOptionCorrect", { label: indexToLetter(index) })}
-                    aria-pressed={isCorrect}
-                  >
-                    {isCorrect ? (
-                      <Check className="size-5" aria-hidden="true" />
-                    ) : (
-                      indexToLetter(index)
-                    )}
-                  </button>
-
-                  {/* Option input */}
-                  <div className="min-w-0 flex-1">
-                    <Input
-                      value={opt}
-                      onChange={(e) => handleOptionChange(index, e.target.value)}
-                      placeholder={t("mcqEditor.option", { label: indexToLetter(index) })}
-                      aria-label={t(isCorrect ? "mcqEditor.optionCorrect" : "mcqEditor.option", {
-                        label: indexToLetter(index),
-                      })}
-                      aria-invalid={error === t("mcqEditor.errOptionsEmpty") && !opt.trim() ? true : undefined}
-                      className={cn("h-11 text-base", isCorrect && "border-success")}
-                    />
-                  </div>
-
-                  {/* Remove button */}
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => handleRemoveOption(index)}
-                    disabled={options.length <= 2}
-                    aria-label={t("mcqEditor.removeOptionLabel", { label: indexToLetter(index) })}
-                    title={options.length <= 2 ? t("mcqEditor.needTwoOptions") : t("mcqEditor.removeOption")}
-                    className="size-11 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                  >
-                    <X aria-hidden="true" />
-                  </Button>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Add option button */}
-          {options.length < 26 && (
+    <section aria-labelledby={titleId} className="w-full rounded-xl border bg-card text-card-foreground shadow-sm">
+      <div className="flex items-center gap-2 border-b px-4 py-3 sm:px-6">
+        <h2 id={titleId} className="min-w-0 flex-1 text-lg font-semibold">
+          {mode === "add" ? t("mcqEditor.addNewQuestion") : t("mcqEditor.editingQuestion", { number: questionNumber || "" })}
+        </h2>
+        {questionNumber && totalQuestions ? (
+          <nav aria-label={t("mcqEditor.questionNavigation")} className="flex items-center gap-1">
             <Button
               variant="outline"
-              onClick={handleAddOption}
-              className="mt-1 h-11 w-full border-dashed"
+              size="icon"
+              onClick={onPrevious}
+              disabled={!onPrevious || questionNumber === 1}
+              aria-label={t("mcqEditor.previousQuestion")}
+              className="size-11 md:size-9"
             >
-              <Plus aria-hidden="true" />
-              {t("mcqEditor.addOptionLabel", { label: indexToLetter(options.length) })}
+              <ChevronLeft aria-hidden="true" />
             </Button>
-          )}
-        </fieldset>
-
-        {/* Correct answer summary */}
-        <div className="flex items-center gap-3 rounded-lg border border-success/30 bg-success/10 p-4">
-          <div
-            aria-hidden="true"
-            className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-green-700 text-base font-bold text-white"
-          >
-            {indexToLetter(correctAnswer)}
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-success">
-              {t("mcqEditor.correctAnswerIs", { label: indexToLetter(correctAnswer) })}
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {t("mcqEditor.tapToChange")}
-            </p>
-          </div>
-        </div>
-
-        {/* Explanation */}
-        <div className="space-y-2">
-          <Label htmlFor={`${fieldId}-explanation`} className="text-sm font-semibold">
-            {t("mcqEditor.explanation")}{" "}
-            <span className="font-normal text-muted-foreground">{t("mcqEditor.optional")}</span>
-          </Label>
-          <Textarea
-            id={`${fieldId}-explanation`}
-            value={explanation}
-            onChange={(e) => setExplanation(e.target.value)}
-            placeholder={t("mcqEditor.explanationPlaceholder")}
-            className="min-h-[80px] resize-y text-base break-words"
-            rows={3}
-          />
-        </div>
-
-        {/* Error message */}
+            <span className="px-1 text-sm text-muted-foreground tabular-nums">
+              {t("editorUi.position", { current: questionNumber, total: totalQuestions })}
+            </span>
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={onNext}
+              disabled={!onNext || questionNumber === totalQuestions}
+              aria-label={t("mcqEditor.nextQuestion")}
+              className="size-11 md:size-9"
+            >
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          </nav>
+        ) : null}
+      </div>
+      <div className="space-y-6 px-4 py-5 sm:px-6">
+        <QuestionForm value={draft} onChange={setDraft} autoFocus={mode === "add"} />
         {error && <FormAlert>{error}</FormAlert>}
-
-        {/* Action buttons */}
-        <div className="flex flex-col-reverse gap-3 border-t pt-6 sm:flex-row">
-          <Button
-            variant="outline"
-            onClick={onCancel}
-            disabled={isSaving}
-            className="h-11 flex-1 text-base font-semibold"
-          >
+        <div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:justify-end">
+          <Button variant="outline" onClick={onCancel} disabled={isSaving} className="h-11 md:h-9">
             {t("common.cancel")}
           </Button>
           <Button
             onClick={handleSubmit}
             pending={isSaving}
-            pendingText={mode === "add" ? t("mcqEditor.adding") : t("common.saving")}
-            className={cn(
-              "h-11 flex-1 text-base font-semibold",
-              mode === "add" && "bg-green-700 text-white hover:bg-green-800"
-            )}
+            pendingText={t("common.saving")}
+            className="h-11 md:h-9"
           >
-            {buttonLabel}
+            {mode === "add" ? t("mcqEditor.addQuestion") : t("mcqEditor.applyChanges")}
           </Button>
         </div>
       </div>

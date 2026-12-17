@@ -2,31 +2,25 @@
 import type React from "react";
 import { useState, useEffect, useId } from "react";
 import { FilePlus2, ListPlus, Replace } from "lucide-react";
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 
-type ImportBehavior = "override" | "add" | "new";
+export type ImportBehavior = "override" | "add" | "new";
 
-interface ImportBehaviorModalProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+interface ImportChoicesProps {
+  /** True while an import is waiting for a choice (resets the form when it starts). */
+  active: boolean;
+  /** Called after the chosen import finished. */
+  onDone: () => void;
+  /** Drops the waiting import (e.g. to pick another file). */
+  onCancel: () => void;
   /** The items being imported. Shared by the MCQ, Reading and Listening editors; only the count is used. */
   newMcqs: readonly unknown[];
   existingMcqCount: number;
   onConfirm: (behavior: ImportBehavior, newSetName?: string) => Promise<void> | void;
-  darkMode: boolean;
   /** What the items are called in the text, e.g. { one: "passage", other: "passages" }. */
   itemLabel?: { one: string; other: string };
   /**
@@ -81,15 +75,16 @@ function ChoiceButton({
   );
 }
 
-export function ImportBehaviorModal({
-  open,
-  onOpenChange,
+export function ImportChoices({
+  active,
   newMcqs,
   existingMcqCount,
   onConfirm,
+  onDone,
+  onCancel,
   itemLabel,
   formatCount,
-}: ImportBehaviorModalProps) {
+}: ImportChoicesProps) {
   const t = useT();
   const [newSetName, setNewSetName] = useState("");
   const [showNewInput, setShowNewInput] = useState(false);
@@ -103,22 +98,22 @@ export function ImportBehaviorModal({
         ? `${n} ${n === 1 ? itemLabel.one : itemLabel.other}`
         : t("mcqEditor.questionCount", { count: n });
 
-  // Reset state when modal opens
+  // Start fresh each time a new import is waiting.
   useEffect(() => {
-    if (open) {
+    if (active) {
       setNewSetName("");
       setShowNewInput(false);
       setIsSubmitting(false);
     }
-  }, [open]);
+  }, [active]);
 
-  // Closes the dialog only when the import succeeded. On failure the caller has
-  // already shown an error, and the dialog stays open so the user can retry.
+  // Finishes only when the import succeeded. On failure the caller has already
+  // shown an error, and the choices stay so the user can retry.
   const runConfirm = async (behavior: ImportBehavior, name?: string) => {
     setIsSubmitting(true);
     try {
       await onConfirm(behavior, name);
-      onOpenChange(false);
+      onDone();
     } catch {
       // Error already reported by onConfirm.
     } finally {
@@ -133,86 +128,83 @@ export function ImportBehaviorModal({
   };
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-h-[90vh] overflow-y-auto overscroll-contain supports-[height:100dvh]:max-h-[90dvh]">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("editorShared.importTitle", { items: count(newMcqs.length) })}</AlertDialogTitle>
-          <AlertDialogDescription>
-            {t("editorShared.importBody", { items: count(existingMcqCount) })}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
+    <div className="space-y-4" aria-busy={isSubmitting || undefined}>
+      <div>
+        <h3 className="text-base font-semibold">{t("editorShared.importTitle", { items: count(newMcqs.length) })}</h3>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {t("editorShared.importBody", { items: count(existingMcqCount) })}
+        </p>
+      </div>
 
-        <div className="space-y-2">
+      <div className="space-y-2">
+        <ChoiceButton
+          icon={ListPlus}
+          title={t("editorShared.appendTitle")}
+          description={t("editorShared.appendBody", { items: count(existingMcqCount + newMcqs.length) })}
+          onClick={() => runConfirm("add")}
+          disabled={isSubmitting}
+        />
+        <ChoiceButton
+          icon={Replace}
+          tone="destructive"
+          title={t("editorShared.replaceTitle")}
+          description={t("editorShared.replaceBody", { items: count(existingMcqCount) })}
+          onClick={() => runConfirm("override")}
+          disabled={isSubmitting}
+        />
+
+        {!showNewInput ? (
           <ChoiceButton
-            icon={Replace}
-            tone="destructive"
-            title={t("editorShared.replaceTitle")}
-            description={t("editorShared.replaceBody", { items: count(existingMcqCount) })}
-            onClick={() => runConfirm("override")}
+            icon={FilePlus2}
+            title={t("editorShared.newFileTitle")}
+            description={t("editorShared.newFileBody")}
+            onClick={() => setShowNewInput(true)}
             disabled={isSubmitting}
           />
-          <ChoiceButton
-            icon={ListPlus}
-            title={t("editorShared.appendTitle")}
-            description={t("editorShared.appendBody", { items: count(existingMcqCount + newMcqs.length) })}
-            onClick={() => runConfirm("add")}
-            disabled={isSubmitting}
-          />
+        ) : (
+          <form
+            onSubmit={handleCreate}
+            className="space-y-3 rounded-lg border bg-muted/50 p-3 animate-in fade-in duration-200 motion-reduce:animate-none"
+          >
+            <div className="space-y-2">
+              <Label htmlFor={nameId}>{t("editorShared.newFileName")}</Label>
+              <Input
+                id={nameId}
+                placeholder={t("editorShared.newFilePlaceholder")}
+                value={newSetName}
+                maxLength={200}
+                onChange={(e) => setNewSetName(e.target.value)}
+                className="h-11 bg-background text-base md:h-9 md:text-sm"
+                autoFocus
+              />
+            </div>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <Button
+                type="button"
+                onClick={() => setShowNewInput(false)}
+                variant="ghost"
+                disabled={isSubmitting}
+                className="h-11 flex-1 md:h-9"
+              >
+                {t("common.back")}
+              </Button>
+              <Button
+                type="submit"
+                disabled={!newSetName.trim()}
+                pending={isSubmitting}
+                pendingText={t("editorShared.importing")}
+                className="h-11 flex-1 md:h-9"
+              >
+                {t("editorShared.createAndImport")}
+              </Button>
+            </div>
+          </form>
+        )}
+      </div>
 
-          {!showNewInput ? (
-            <ChoiceButton
-              icon={FilePlus2}
-              title={t("editorShared.newFileTitle")}
-              description={t("editorShared.newFileBody")}
-              onClick={() => setShowNewInput(true)}
-              disabled={isSubmitting}
-            />
-          ) : (
-            <form
-              onSubmit={handleCreate}
-              className="space-y-3 rounded-lg border bg-muted/50 p-3 animate-in fade-in duration-200 motion-reduce:animate-none"
-            >
-              <div className="space-y-2">
-                <Label htmlFor={nameId}>{t("editorShared.newFileName")}</Label>
-                <Input
-                  id={nameId}
-                  placeholder={t("editorShared.newFilePlaceholder")}
-                  value={newSetName}
-                  onChange={(e) => setNewSetName(e.target.value)}
-                  className="h-11 bg-background text-base md:h-9 md:text-sm"
-                  autoFocus
-                />
-              </div>
-              <div className="flex flex-col-reverse gap-2 sm:flex-row">
-                <Button
-                  type="button"
-                  onClick={() => setShowNewInput(false)}
-                  variant="ghost"
-                  disabled={isSubmitting}
-                  className="h-11 flex-1 md:h-9"
-                >
-                  {t("common.back")}
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={!newSetName.trim()}
-                  pending={isSubmitting}
-                  pendingText={t("editorShared.importing")}
-                  className="h-11 flex-1 md:h-9"
-                >
-                  {t("editorShared.createAndImport")}
-                </Button>
-              </div>
-            </form>
-          )}
-        </div>
-
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={isSubmitting} className="h-11 md:h-9">
-            {t("common.cancel")}
-          </AlertDialogCancel>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      <Button variant="outline" onClick={onCancel} disabled={isSubmitting} className="h-11 w-full md:h-9">
+        {t("editorUi.chooseAnotherFile")}
+      </Button>
+    </div>
   );
 }

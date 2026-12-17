@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useSubjects } from "@/lib/subject-context";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,7 +29,9 @@ export default function CreateSubjectModal({
   darkMode,
 }: CreateSubjectModalProps) {
   const t = useT();
-  const { createSubject } = useSubjects();
+  const { createSubject, setActiveSubject } = useSubjects();
+  const router = useRouter();
+  const pathname = usePathname();
   const [subjectName, setSubjectName] = useState("");
   const [error, setError] = useState("");
 
@@ -49,7 +52,10 @@ export default function CreateSubjectModal({
     setError("");
     setIsLoading(true);
     try {
-      await createSubject(name);
+      const id = await createSubject(name);
+      // Open the new subject right away, as clicking it in the list would.
+      setActiveSubject(id);
+      if (!pathname.startsWith("/mcqs")) router.push("/mcqs");
       toast.success(t("createSubject.created", { name: truncateName(name) }));
       setSubjectName("");
       onClose();

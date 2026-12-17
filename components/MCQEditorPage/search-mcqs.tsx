@@ -39,7 +39,7 @@ function SearchToggle({
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
-        "inline-flex h-11 items-center gap-1.5 rounded-full border px-4 text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-8 md:px-3",
+        "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-7",
         pressed
           ? "border-blue-600/30 bg-blue-500/10 text-blue-700 dark:border-blue-400/30 dark:text-blue-300"
           : "bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground"
@@ -95,7 +95,7 @@ export function SearchMcqs({
   );
 
   return (
-    <div role="search" className="rounded-xl border bg-card p-3 shadow-xs sm:p-4">
+    <div role="search" className="min-w-0">
       <div className="relative">
         <Search
           className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
@@ -120,7 +120,7 @@ export function SearchMcqs({
         )}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <span className="text-xs font-medium text-muted-foreground" id="mcq-search-in">
           {t("mcqEditor.searchIn")}
         </span>

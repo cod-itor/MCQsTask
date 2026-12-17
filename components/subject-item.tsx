@@ -118,7 +118,7 @@ export default function SubjectItem({ subject, isActive, onClick, darkMode }: Su
         isActive ? "bg-primary/10 text-foreground" : "text-foreground hover:bg-accent"
       }`}
     >
-      <div className="flex items-center gap-1 pr-1">
+      <div className="flex items-center gap-0.5 pr-1">
           {isRenaming ? (
             <div className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2">
             <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -171,6 +171,28 @@ export default function SubjectItem({ subject, isActive, onClick, darkMode }: Su
               </span>
             </button>
           )}
+
+        {/* Favourite: one tap, no menu. Always shown for favourites and on touch screens. */}
+        {!isRenaming && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              void handleToggleFavorite()
+            }}
+            disabled={isBusy}
+            aria-pressed={subject.isFavorite}
+            aria-label={t(subject.isFavorite ? "subjectItem.removeFavoriteFor" : "subjectItem.addFavoriteFor", { name: subject.name })}
+            title={subject.isFavorite ? t("subjectItem.removeFavorite") : t("subjectItem.addFavorite")}
+            className={`flex size-11 shrink-0 items-center justify-center rounded-md transition-[color,opacity] hover:bg-background focus-visible:opacity-100 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 md:size-8 ${
+              subject.isFavorite
+                ? "text-amber-500"
+                : `text-muted-foreground hover:text-foreground ${isActive ? "" : "md:opacity-0 md:group-hover:opacity-100"}`
+            }`}
+          >
+            <Star className={`size-4 ${subject.isFavorite ? "fill-amber-400 text-amber-400" : ""}`} aria-hidden="true" />
+          </button>
+        )}
 
         {/* Menu (clicks here must not select the subject) */}
         <div onClick={(e) => e.stopPropagation()}>

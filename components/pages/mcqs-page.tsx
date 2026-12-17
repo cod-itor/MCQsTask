@@ -14,11 +14,12 @@ import {
   FolderPlus,
   Headphones,
   ListChecks,
-  PencilLine,
   Timer,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SelectSetModal } from "@/components/select-set-modal";
+import { ContentLibrary, type LibraryAction } from "@/components/sets/content-library";
+import { getSetCount } from "@/lib/set-meta";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 import type { MessageKey } from "@/lib/i18n/translate";
@@ -91,11 +92,6 @@ const MODE_CARDS: ModeCard[] = [
   },
 ];
 
-const MANAGE: { category: Category; label: MessageKey; icon: React.ElementType }[] = [
-  { category: "mcq", label: "mcqsPage.manageMcqs", icon: ListChecks },
-  { category: "reading", label: "mcqsPage.manageReading", icon: BookOpen },
-  { category: "Audio Flashcard", label: "mcqsPage.manageListening", icon: Headphones },
-];
 
 interface MCQsPageProps {
   onStartPractice: () => void;
@@ -131,9 +127,9 @@ export default function MCQsPage({
     const id = activeSubjectId || "";
     const sum = (lengths: number[]) => lengths.reduce((total, n) => total + n, 0);
     return {
-      mcqCount: sum((mcqSets[id] || []).map((set) => set.mcqs.length)),
-      readingCount: sum((readingSets[id] || []).map((set) => set.passages.length)),
-      listeningCount: sum((listeningSets[id] || []).map((set) => set.questions.length)),
+      mcqCount: sum((mcqSets[id] || []).map(getSetCount)),
+      readingCount: sum((readingSets[id] || []).map(getSetCount)),
+      listeningCount: sum((listeningSets[id] || []).map(getSetCount)),
     };
   }, [activeSubjectId, mcqSets, readingSets, listeningSets]);
 
@@ -150,12 +146,16 @@ export default function MCQsPage({
     return [practice, editor];
   };
 
+  // These pages are client-only, so a full prefetch is safe and makes the click commit at once.
+  const prefetchFor = (category: Category, action: Action) =>
+    routesFor(category, action).forEach((route) => router.prefetch(route, { kind: "full" }));
+
   const openModal = (category: "mcq" | "reading" | "Audio Flashcard", action: "practice" | "exam" | "edit") => {
     setModalCategory(category);
     setModalAction(action);
     setModalOpen(true);
     // Start loading the next page while the user picks a file.
-    routesFor(category, action).forEach((route) => router.prefetch(route));
+    prefetchFor(category, action);
   };
 
   const handleModalSelect = (isEmpty?: boolean) => {
@@ -182,6 +182,19 @@ export default function MCQsPage({
       else if (modalCategory === "reading") onInputReading();
       else onInputListening();
     }
+  };
+
+  // The library has already made the chosen file active.
+  const handleLibraryOpen = (category: Category, action: LibraryAction) => {
+    if (action === "edit") {
+      if (category === "mcq") onInputMcqs();
+      else if (category === "reading") onInputReading();
+      else onInputListening();
+    } else if (action === "exam") {
+      onStartExam();
+    } else if (category === "mcq") onStartPractice();
+    else if (category === "reading") onStartReadingPractice();
+    else onStartListeningPractice();
   };
 
   const countFor = (category: Category) =>
@@ -267,8 +280,8 @@ export default function MCQsPage({
                       </span>
                     </div>
                     <h3 className="text-lg font-semibold">{t(card.title)}</h3>
-                    <p className="mt-1 text-sm text-pretty text-muted-foreground">{t(card.description)}</p>
-                    <ul className="mt-4 mb-5 flex-1 space-y-2 text-sm">
+                    <p className="mt-1 mb-4 text-sm text-pretty text-muted-foreground sm:mb-0">{t(card.description)}</p>
+                    <ul className="mt-4 mb-5 hidden flex-1 space-y-2 text-sm sm:block">
                       {card.points.map((point) => (
                         <li key={point} className="flex items-start gap-2">
                           <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -307,30 +320,7 @@ export default function MCQsPage({
               })}
             </div>
 
-            {/* Manage content */}
-            <h2 className="mt-10 mb-4 text-lg font-semibold">{t("mcqsPage.manageHeading")}</h2>
-            <div className="grid gap-3 sm:grid-cols-3">
-              {MANAGE.map((entry) => {
-                const count = countFor(entry.category);
-                return (
-                  <button
-                    key={entry.label}
-                    type="button"
-                    onClick={() => openModal(entry.category, "edit")}
-                    className="flex min-h-14 items-center gap-3 rounded-xl border bg-card px-4 py-3 text-left transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-                  >
-                    <entry.icon className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block font-medium">{t(entry.label)}</span>
-                      <span className="block text-xs text-muted-foreground">
-                        {count === 0 ? t("mcqsPage.manageEmpty") : t("mcqsPage.manageHint")}
-                      </span>
-                    </span>
-                    <PencilLine className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  </button>
-                );
-              })}
-            </div>
+            <ContentLibrary onOpen={handleLibraryOpen} onPrefetch={(category) => prefetchFor(category, "practice")} />
 
             <SelectSetModal
               open={modalOpen}

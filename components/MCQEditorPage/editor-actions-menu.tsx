@@ -18,7 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Download, Trash2, RotateCcw, MoreVertical } from "lucide-react";
+import { Braces, Download, LayoutList, Trash2, RotateCcw, MoreVertical, Upload } from "lucide-react";
 import { useState } from "react";
 import { useT } from "@/lib/i18n/client";
 
@@ -29,6 +29,11 @@ interface EditorActionsMenuProps {
   canRollback: boolean;
   hasMcqs: boolean;
   darkMode: boolean;
+  /** Opens the import panel. */
+  onImport?: () => void;
+  /** Visual / JSON switch (shown in the menu on small screens, where the top bar has no room). */
+  view?: "visual" | "json";
+  onViewChange?: (view: "visual" | "json") => void;
 }
 
 const destructiveAction =
@@ -40,6 +45,9 @@ export function EditorActionsMenu({
   onClearAll,
   canRollback,
   hasMcqs,
+  onImport,
+  view,
+  onViewChange,
 }: EditorActionsMenuProps) {
   const t = useT();
   const [showClearDialog, setShowClearDialog] = useState(false);
@@ -52,7 +60,6 @@ export function EditorActionsMenu({
           <Button
             variant="outline"
             size="icon"
-            disabled={!hasMcqs}
             className="size-11 shrink-0 md:size-9"
             aria-label={t("editorShared.moreActions")}
             title={t("editorShared.moreActions")}
@@ -61,6 +68,22 @@ export function EditorActionsMenu({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-52">
+          {onImport && (
+            <DropdownMenuItem onClick={onImport} className="min-h-11 md:min-h-8">
+              <Upload aria-hidden="true" />
+              {t("editorUi.importMenu")}
+            </DropdownMenuItem>
+          )}
+          {onViewChange && view && (
+            <DropdownMenuItem
+              onClick={() => onViewChange(view === "json" ? "visual" : "json")}
+              disabled={!hasMcqs}
+              className="min-h-11 md:hidden"
+            >
+              {view === "json" ? <LayoutList aria-hidden="true" /> : <Braces aria-hidden="true" />}
+              {view === "json" ? t("editorUi.switchToVisual") : t("editorUi.switchToJson")}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onClick={onExport}
             disabled={!hasMcqs}

@@ -13,11 +13,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Plus, FileText, LayoutList, Pencil, Trash2, Check, X, Share2 } from "lucide-react";
 import { ShareDialog } from "@/components/share/share-dialog";
-import { toast } from "sonner";
 import { useT } from "@/lib/i18n/client";
 import { rich } from "@/lib/i18n/rich";
-import { OfflineError } from "@/lib/offline/require-online";
-import { truncateName } from "@/lib/utils";
+import { getSetCount } from "@/lib/set-meta";
+import { useSetActions } from "@/components/sets/use-set-actions";
 
 interface SelectSetModalProps {
   open: boolean;
@@ -35,24 +34,9 @@ export function SelectSetModal({
   darkMode,
 }: SelectSetModalProps) {
   const t = useT();
-  const {
-    activeSubjectId,
-    mcqSets,
-    readingSets,
-    listeningSets,
-    setActiveMcqSet,
-    setActiveReadingSet,
-    setActiveListeningSet,
-    createMcqSet,
-    createReadingSet,
-    createListeningSet,
-    renameMcqSet,
-    renameReadingSet,
-    renameListeningSet,
-    deleteMcqSet,
-    deleteReadingSet,
-    deleteListeningSet
-  } = useSubjects();
+  const { activeSubjectId } = useSubjects();
+  const actions = useSetActions(category);
+  const sets = actions.sets;
 
   const [showNewInput, setShowNewInput] = useState(false);
   const [newSetName, setNewSetName] = useState("");
@@ -60,124 +44,42 @@ export function SelectSetModal({
   const [editName, setEditName] = useState("");
   const [sharing, setSharing] = useState<{ id: string; name: string } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  // Which action is waiting for the server (each button shows its own progress).
-  const [pending, setPending] = useState<{ type: "rename" | "delete" | "create"; id?: string } | null>(null);
+  const pending = actions.pending;
 
   if (!activeSubjectId) return null;
-
-  const sets = category === "mcq"
-    ? (mcqSets[activeSubjectId] || [])
-    : category === "reading"
-      ? (readingSets[activeSubjectId] || [])
-      : (listeningSets[activeSubjectId] || []);
 
   const title = category === "mcq" ? t("sets.chooseMcq") : category === "reading" ? t("sets.chooseReading") : t("sets.chooseListening");
   const listLabel = category === "mcq" ? t("sets.listMcq") : category === "reading" ? t("sets.listReading") : t("sets.listListening");
   const itemCount = (set: (typeof sets)[number]) => {
-    if (category === "mcq") {
-      const n = (set as any).mcqs?.length || 0;
-      return t("sets.questionCount", { count: n });
-    }
-    if (category === "reading") {
-      const n = (set as any).passages?.length || 0;
-      return t("sets.passageCount", { count: n });
-    }
-    const n = (set as any).questions?.length || 0;
+    const n = getSetCount(set);
+    if (category === "mcq") return t("sets.questionCount", { count: n });
+    if (category === "reading") return t("sets.passageCount", { count: n });
     return t("sets.wordCount", { count: n });
   };
-  /** Offline: say so; otherwise the action's own message. */
-  const failure = (err: unknown, fallback: string) => (err instanceof OfflineError ? err.message : fallback);
 
   const handleSelect = (setId: string) => {
-    if (category === "mcq") {
-      setActiveMcqSet(setId);
-    } else if (category === "reading") {
-      setActiveReadingSet(setId);
-    } else {
-      setActiveListeningSet(setId);
-    }
-    const isSetEmpty = category === "mcq"
-      ? ((mcqSets[activeSubjectId] || []).find(s => s.id === setId)?.mcqs?.length === 0)
-      : category === "reading"
-        ? ((readingSets[activeSubjectId] || []).find(s => s.id === setId)?.passages?.length === 0)
-        : ((listeningSets[activeSubjectId] || []).find(s => s.id === setId)?.questions?.length === 0);
-
+    actions.setActive(setId);
+    const set = sets.find((s) => s.id === setId);
     onOpenChange(false);
-    onSelect(isSetEmpty);
+    onSelect(set ? getSetCount(set) === 0 : false);
   };
 
   const handleEditSave = async (setId: string) => {
-    const name = editName.trim();
-    const current = sets.find((set) => set.id === setId);
-    if (!name || name === current?.name) {
-      setEditingId(null);
-      return;
-    }
-
-    setPending({ type: "rename", id: setId });
-    try {
-      if (category === "mcq") {
-        await renameMcqSet(activeSubjectId, setId, name);
-      } else if (category === "reading") {
-        await renameReadingSet(activeSubjectId, setId, name);
-      } else {
-        await renameListeningSet(activeSubjectId, setId, name);
-      }
-      setEditingId(null);
-      toast.success(t("sets.renamed", { name: truncateName(name) }));
-    } catch (err) {
-      // Keep the field open so the user can try again.
-      toast.error(failure(err, t("sets.renameFailed")));
-    } finally {
-      setPending(null);
-    }
+    // Keep the field open when it failed, so the user can try again.
+    if (await actions.rename(setId, editName)) setEditingId(null);
   };
 
   const handleDelete = async (setId: string) => {
-    const name = sets.find((set) => set.id === setId)?.name ?? t("sets.fileFallback");
-    setPending({ type: "delete", id: setId });
-    try {
-      if (category === "mcq") {
-        await deleteMcqSet(activeSubjectId, setId);
-      } else if (category === "reading") {
-        await deleteReadingSet(activeSubjectId, setId);
-      } else {
-        await deleteListeningSet(activeSubjectId, setId);
-      }
-      setDeletingId(null);
-      toast.success(t("sets.deleted", { name: truncateName(name) }));
-    } catch (err) {
-      toast.error(failure(err, t("sets.deleteFailed")));
-    } finally {
-      setPending(null);
-    }
+    if (await actions.remove(setId)) setDeletingId(null);
   };
 
   const handleCreateNew = async () => {
-    setPending({ type: "create" });
-    const defaultName = newSetName.trim() || t("sets.defaultName", { number: sets.length + 1 });
-    try {
-      let newId = "";
-      if (category === "mcq") {
-        newId = await createMcqSet(activeSubjectId, defaultName);
-        setActiveMcqSet(newId);
-      } else if (category === "reading") {
-        newId = await createReadingSet(activeSubjectId, defaultName);
-        setActiveReadingSet(newId);
-      } else {
-        newId = await createListeningSet(activeSubjectId, defaultName);
-        setActiveListeningSet(newId);
-      }
-      setNewSetName("");
-      setShowNewInput(false);
-      onOpenChange(false);
-      toast.success(t("sets.created", { name: truncateName(defaultName) }));
-      onSelect(true); // new sets are always empty
-    } catch (err) {
-      toast.error(failure(err, t("sets.createFailed")));
-    } finally {
-      setPending(null);
-    }
+    const newId = await actions.create(newSetName);
+    if (!newId) return;
+    setNewSetName("");
+    setShowNewInput(false);
+    onOpenChange(false);
+    onSelect(true); // new sets are always empty
   };
 
   const handleModalClose = (open: boolean) => {
