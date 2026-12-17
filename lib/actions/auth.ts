@@ -71,7 +71,7 @@ export async function login(formData: FormData): Promise<AuthActionResult | unde
   }
 
   revalidatePath('/', 'layout')
-  redirect(next ?? '/home?logged_in=true')
+  redirect(next ?? '/mcqs?logged_in=true')
 }
 
 export async function signup(formData: FormData): Promise<AuthActionResult | undefined> {
@@ -208,7 +208,7 @@ export async function signup(formData: FormData): Promise<AuthActionResult | und
 
   if (signedInImmediately) {
     revalidatePath('/', 'layout')
-    redirect(next ?? '/home?logged_in=true')
+    redirect(next ?? '/mcqs?logged_in=true')
   }
 }
 
@@ -291,7 +291,7 @@ export async function verifySignupCode(email: string, token: string): Promise<Au
   }
 
   revalidatePath('/', 'layout')
-  redirect('/home?verified=1')
+  redirect('/mcqs?verified=1')
 }
 
 export async function logout() {

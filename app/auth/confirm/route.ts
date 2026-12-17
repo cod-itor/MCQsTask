@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
   const type = searchParams.get('type') as EmailOtpType | null
   const code = searchParams.get('code')
   // Same-site paths only (strict check: no //, backslashes or encoded tricks).
-  const next = safeNextPath(searchParams.get('next')) ?? '/home'
+  const next = safeNextPath(searchParams.get('next')) ?? '/mcqs'
 
   // redirect() (as in the Supabase docs) keeps the session cookies set during verification.
   const redirectTo = (path: string, params: Record<string, string>): never => {

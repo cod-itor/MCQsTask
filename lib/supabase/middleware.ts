@@ -77,8 +77,16 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith('/verify-email')
   if (user && isSignedOutOnlyPage) {
     const url = request.nextUrl.clone()
-    url.pathname = '/home'
+    url.pathname = '/mcqs'
     url.search = ''
+    return NextResponse.redirect(url)
+  }
+
+  // Signed-in users go straight to their dashboard: the landing and About pages are
+  // for visitors. The query string is kept so welcome messages (?verified=1) still show.
+  if (user && (pathname === '/' || pathname === '/home' || pathname === '/about')) {
+    const url = request.nextUrl.clone()
+    url.pathname = '/mcqs'
     return NextResponse.redirect(url)
   }
 

@@ -33,12 +33,12 @@ interface NavbarProps {
 
 export type NavPage = "home" | "mcqs" | "progress" | "review" | "about";
 
-const NAV_LINKS: { href: string; label: MessageKey; page: NavPage; signedInOnly?: boolean }[] = [
-  { href: "/home", label: "nav.home", page: "home" },
+const NAV_LINKS: { href: string; label: MessageKey; page: NavPage; signedInOnly?: boolean; signedOutOnly?: boolean }[] = [
+  { href: "/home", label: "nav.home", page: "home", signedOutOnly: true },
   { href: "/mcqs", label: "nav.mcqs", page: "mcqs" },
   { href: "/progress", label: "nav.progress", page: "progress", signedInOnly: true },
   { href: "/review", label: "nav.review", page: "review", signedInOnly: true },
-  { href: "/about", label: "nav.about", page: "about" },
+  { href: "/about", label: "nav.about", page: "about", signedOutOnly: true },
 ];
 
 /** Submit button for the logout form: shows progress while the server signs out. */
@@ -66,7 +66,7 @@ export default function Navbar({
   isLoggedIn = false,
 }: NavbarProps) {
   const t = useT();
-  const links = NAV_LINKS.filter((link) => isLoggedIn || !link.signedInOnly);
+  const links = NAV_LINKS.filter((link) => (isLoggedIn ? !link.signedOutOnly : !link.signedInOnly));
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
   const lastScrollY = useRef(0);
@@ -105,7 +105,7 @@ export default function Navbar({
         <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-3 px-4 md:px-6">
           {/* Left: brand */}
           <Link
-            href="/home"
+            href={isLoggedIn ? "/mcqs" : "/home"}
             aria-label={t("nav.brandHome")}
             className="rounded-lg p-1 text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
