@@ -19,6 +19,7 @@ import { landing } from "./km/landing"
 import { progress } from "./km/progress"
 import { review } from "./km/review"
 import { share } from "./km/share"
+import { save } from "./km/save"
 
 export const km: Record<MessageKey, string> = {
   ...common,
@@ -32,4 +33,5 @@ export const km: Record<MessageKey, string> = {
   ...progress,
   ...review,
   ...share,
+  ...save,
 }

@@ -9,6 +9,7 @@ import type { ExamState } from "@/lib/types";
 import { useDarkMode } from "@/lib/dark-mode-context";
 import { shuffleArray } from "@/lib/shuffle";
 import { useAttemptSaver } from "@/lib/progress/use-attempt-saver";
+import { resultsWithUniqueIds } from "@/lib/question-keys"
 
 export default function ExamPage() {
   const router = useRouter();
@@ -85,7 +86,9 @@ export default function ExamPage() {
           score: results.filter((r) => r.correct).length,
           total: results.length,
           durationMs: Math.max(0, Date.now() - examState.startTime),
-          results: results.filter((r) => typeof r.questionId === "string" && r.questionId !== ""),
+          // Per-question results only where the id names exactly one question
+          // (older sets can have missing or repeated ids).
+          results: resultsWithUniqueIds(results, examState.questions),
         });
       }
     }

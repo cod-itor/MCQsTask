@@ -32,8 +32,10 @@ import { EditorActionsMenu } from "@/components/MCQEditorPage/editor-actions-men
 import { HowToImportModal } from "@/components/how-to-import-modal";
 import { SearchListening } from "./search-listening";
 import { parseListeningJSONFile, exportListeningToJSON } from "@/lib/listening-file-handler";
+import { saveErrorMessage } from "@/lib/save-error";
 import { toast } from "sonner";
-import { withoutInlineImages } from "@/lib/image-storage";
+import { IMAGE_KEYS, replaceImageValues, withoutInlineImages } from "@/lib/image-storage";
+import { hostInlineImages } from "@/lib/image-upload";
 import {
   areListsEqual,
   formatErrorList,
@@ -190,7 +192,7 @@ export function ListeningEditorPage({
       try {
         newId = await createListeningSet(activeSubjectId, defaultName, pendingImportQuestions);
       } catch (error) {
-        toast.error(t("listeningEditor.createFailed", { name: truncateName(defaultName) }));
+        toast.error(saveErrorMessage(error, t("listeningEditor.createFailed", { name: truncateName(defaultName) })));
         // Let the import dialog stay open so the user can retry.
         throw error;
       }
@@ -260,10 +262,31 @@ export function ListeningEditorPage({
     if (!activeSubjectId || !activeListeningSetId) return;
     setIsSaving(true);
     try {
-      // New images are uploaded to Storage while saving: keep the saved version.
-      const saved = await updateListeningSet(activeSubjectId, activeListeningSetId, questions);
-      setQuestions(saved);
-      setFilteredQuestions((prev) => prev.map((q) => saved.find((item) => item.id === q.id) ?? q));
+      // New images are uploaded to Storage while saving. Swap only those image
+      // values into the current list: edits made while saving are kept.
+      const sent = questions;
+      const { content: hosted } = await hostInlineImages(sent);
+      // Images that couldn't be uploaded stay inline: the file may now be too big to send.
+      const sizeError = getPayloadSizeError(hosted, t("listeningEditor.sizeHint"), t);
+      if (sizeError) {
+        toast.error(sizeError);
+        return;
+      }
+      const saved = await updateListeningSet(activeSubjectId, activeListeningSetId, hosted);
+      const uploaded = new Map<string, string>();
+      saved.forEach((item, i) => {
+        const before = sent[i];
+        if (!before) return;
+        for (const key of IMAGE_KEYS) {
+          const from = before[key];
+          const to = item[key];
+          if (typeof from === "string" && typeof to === "string" && from !== to) uploaded.set(from, to);
+        }
+      });
+      if (uploaded.size > 0) {
+        setQuestions((prev) => replaceImageValues(prev, uploaded));
+        setFilteredQuestions((prev) => replaceImageValues(prev, uploaded));
+      }
       setLastValidQuestions(saved);
       toast.success(
         currentSet?.name
@@ -275,8 +298,8 @@ export function ListeningEditorPage({
       setTimeout(() => {
         onLoaded();
       }, 1500);
-    } catch {
-      toast.error(t("listeningEditor.saveFailed"));
+    } catch (error) {
+      toast.error(saveErrorMessage(error, t("listeningEditor.saveFailed")));
     } finally {
       setIsSaving(false);
     }
@@ -397,7 +420,7 @@ export function ListeningEditorPage({
               </Button>
               <EditorActionsMenu
                 onExport={() =>
-                  exportListeningToJSON(
+                  void exportListeningToJSON(
                     questions,
                     `${currentSubject?.name || "listening"}.json`
                   )
@@ -551,7 +574,14 @@ export function ListeningEditorPage({
       </main>
 
       {/* Dialogs */}
-      <AlertDialog open={showSaveDialog} onOpenChange={setShowSaveDialog}>
+      {/* Can't be dismissed (Escape, outside click) while the save is running. */}
+      <AlertDialog
+        open={showSaveDialog}
+        onOpenChange={(open) => {
+          if (!open && isSaving) return;
+          setShowSaveDialog(open);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("listeningEditor.saveDialogTitle", { words: countWords(questions.length) })}</AlertDialogTitle>

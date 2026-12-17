@@ -4,6 +4,7 @@ import { cache } from "react"
 import prisma from "@/lib/prisma"
 import { isInlineImage } from "@/lib/image-storage"
 import { isValidSlug } from "@/lib/share/slug"
+import { isMissingTableError } from "@/lib/prisma-errors"
 
 export const PREVIEW_ITEMS = 5
 
@@ -21,10 +22,17 @@ const str = (value: unknown) => (typeof value === "string" ? value : "")
  */
 export const getSharedPreview = cache(async (slug: string): Promise<SharedPreview | null> => {
   if (!isValidSlug(slug)) return null
-  const link = await prisma.shareLink.findFirst({
-    where: { slug, enabled: true },
-    select: { practiceSet: { select: { title: true, type: true, content: true } } },
-  })
+  let link
+  try {
+    link = await prisma.shareLink.findFirst({
+      where: { slug, enabled: true },
+      select: { practiceSet: { select: { title: true, type: true, content: true } } },
+    })
+  } catch (error) {
+    // Share table not created yet (migration pending): "link not available".
+    if (isMissingTableError(error)) return null
+    throw error
+  }
   if (!link) return null
   const { title, type } = link.practiceSet
   const content = Array.isArray(link.practiceSet.content) ? (link.practiceSet.content as Record<string, unknown>[]) : []

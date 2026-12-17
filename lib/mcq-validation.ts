@@ -1,4 +1,5 @@
 import type { MCQ } from "./types"
+import { idOrNew } from "./question-ids"
 import { createTranslator, type TFunction } from "./i18n/translate"
 
 export interface ValidationError {
@@ -132,7 +133,8 @@ export function validateMCQs(
     // If no errors for this MCQ, add it to the array
     if (!errors.some((e) => e.mcqIndex === index)) {
       mcqs.push({
-        id: `mcq-${Date.now()}-${Math.random()}`,
+        // Keep the question's own id so progress and review survive a re-import.
+        id: idOrNew(item.id),
         q: question,
         opts: options,
         answer: correctAnswer,

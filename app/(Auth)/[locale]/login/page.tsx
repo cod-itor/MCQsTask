@@ -16,6 +16,7 @@ import { useT } from '@/lib/i18n/client'
 import { rich } from '@/lib/i18n/rich'
 import { translateMaybe } from '@/lib/i18n/translate'
 import { safeNextPath } from '@/lib/safe-next'
+import { clearOfflineSets } from '@/lib/offline/store'
 
 const verifyEmailHref = (email?: string) =>
   email ? `/verify-email?email=${encodeURIComponent(email)}` : '/verify-email'
@@ -153,6 +154,10 @@ function LoginForm() {
 export default function LoginPage() {
   const t = useT()
   const next = useNextPath()
+  // Only signed-out visitors see this page: saved offline copies must not outlive the session.
+  useEffect(() => {
+    void clearOfflineSets()
+  }, [])
   return (
     <AuthShell
       homeLabel={t('nav.brandHome')}

@@ -35,3 +35,8 @@ export function ensureQuestionIds(type: string, content: unknown): unknown {
     return { ...(passage as Item), questions: withIds(questions) }
   })
 }
+
+/** An item's own id when it has one (a non-empty string), else a fresh one. Never borrowed by position. */
+export function idOrNew(value: unknown): string {
+  return typeof value === "string" && value.trim() !== "" ? value : newId()
+}

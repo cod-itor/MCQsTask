@@ -1,4 +1,5 @@
 import type { ListeningQuestion } from "./types"
+import { idOrNew } from "./question-ids"
 import { createTranslator, type TFunction } from "./i18n/translate"
 
 export interface ValidationError {
@@ -70,7 +71,8 @@ export function validateListeningQuestions(
 
     if (!errors.some((e) => e.questionIndex === index)) {
       questions.push({
-        id: `listening-${Date.now()}-${Math.random()}`,
+        // Keep the word's own id so progress survives a re-import.
+        id: idOrNew(item.id),
         q: word,
         ...(answer && { a: answer }),
         ...(imageUrl && { imageUrl }),

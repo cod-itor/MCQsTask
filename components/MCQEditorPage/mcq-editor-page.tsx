@@ -42,6 +42,7 @@ import { SearchMcqs } from "./search-mcqs";
 import { AddManualQuestion } from "./add-manual-question";
 import { EditorActionsMenu } from "./editor-actions-menu";
 import { parseJSONFile, exportMCQsToJSON } from "@/lib/mcq-file-handler";
+import { saveErrorMessage } from "@/lib/save-error";
 import { toast } from "sonner";
 import { validateMCQs } from "@/lib/mcq-validation";
 import type { MCQ } from "@/lib/types";
@@ -207,7 +208,7 @@ export function MCQEditorPage({
       try {
         newId = await createMcqSet(activeSubjectId, defaultName, pendingImportMcqs);
       } catch (error) {
-        toast.error(t("mcqEditor.createFailed", { name: truncateName(defaultName) }));
+        toast.error(saveErrorMessage(error, t("mcqEditor.createFailed", { name: truncateName(defaultName) })));
         // Let the import dialog stay open so the user can retry.
         throw error;
       }
@@ -302,8 +303,8 @@ export function MCQEditorPage({
       setTimeout(() => {
         onMcqsLoaded();
       }, 1500);
-    } catch {
-      toast.error(t("mcqEditor.saveFailed"));
+    } catch (error) {
+      toast.error(saveErrorMessage(error, t("mcqEditor.saveFailed")));
     } finally {
       setIsSaving(false);
     }

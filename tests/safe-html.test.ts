@@ -7,10 +7,18 @@ describe("sanitizeHtml (jsdom)", () => {
     const html = "<p><b>b</b><i>i</i><u>u</u><strong>s</strong><em>e</em><br>H<sub>2</sub>O x<sup>2</sup></p><ul><li>one</li></ul>"
     expect(sanitizeHtml(html)).toBe(html)
   })
-  it("keeps span style and class", () => {
-    const out = sanitizeHtml('<span style="color:red" class="x">hi</span>')
-    expect(out).toContain('style="color:red"')
-    expect(out).toContain('class="x"')
+  it("keeps colour styles but drops class and layout styles", () => {
+    const out = sanitizeHtml('<span style="color:red; position:fixed; inset:0; z-index:9999" class="fixed inset-0">hi</span>')
+    expect(out).toContain('style="color: red"')
+    expect(out).not.toContain("class=")
+    expect(out).not.toContain("position")
+    expect(out).not.toContain("z-index")
+  })
+
+  it("removes a style that has nothing safe left", () => {
+    const out = sanitizeHtml('<a href="https://x.com" style="position:fixed;top:0;left:0;width:100%;height:100%">x</a>')
+    expect(out).not.toContain("style=")
+    expect(sanitizeHtml('<b style="background-color:url(https://e.vil)">x</b>')).not.toContain("url(")
   })
   it("keeps links and forces target/rel", () => {
     const d = document.createElement("div")

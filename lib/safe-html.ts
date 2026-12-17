@@ -12,15 +12,48 @@ export const SAFE_HTML_TAGS = [
   "table", "thead", "tbody", "tfoot", "tr", "th", "td", "a", "img",
 ]
 
+// No `class`: the site's own CSS classes (e.g. "fixed inset-0") could turn content
+// into a full-page overlay. `style` is kept for colours and emphasis only (see below).
 export const SAFE_HTML_ATTRIBUTES = [
-  "class", "style", "title", "href", "target", "rel", "src", "alt", "width", "height", "colspan", "rowspan",
+  "style", "title", "href", "target", "rel", "src", "alt", "width", "height", "colspan", "rowspan",
 ]
+
+/** CSS properties content may set inline. Layout/positioning (position, z-index, size, margins…) is dropped. */
+const SAFE_STYLE_PROPERTIES = new Set([
+  "color", "background-color", "font-weight", "font-style", "text-decoration",
+  "text-decoration-line", "text-align", "vertical-align",
+])
+
+/** Keeps only safe colour/emphasis declarations from an inline style. */
+export function filterInlineStyle(style: string): string {
+  return style
+    .split(";")
+    .map((part) => {
+      const index = part.indexOf(":")
+      if (index === -1) return null
+      const property = part.slice(0, index).trim().toLowerCase()
+      const value = part.slice(index + 1).trim()
+      if (!SAFE_STYLE_PROPERTIES.has(property) || !value) return null
+      // No functions (url(), expression(), var()…), escapes or !important tricks.
+      if (/[()\\<>]|!important/i.test(value)) return null
+      return `${property}: ${value}`
+    })
+    .filter(Boolean)
+    .join("; ")
+}
 
 let hooksAdded = false
 
 function addHooks() {
   if (hooksAdded) return
   hooksAdded = true
+  DOMPurify.addHook("uponSanitizeAttribute", (_node, data) => {
+    if (data.attrName === "style") {
+      const filtered = filterInlineStyle(data.attrValue)
+      if (filtered) data.attrValue = filtered
+      else data.keepAttr = false
+    }
+  })
   // Links open safely in a new tab.
   DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     if (node.tagName === "A" && node.hasAttribute("href")) {

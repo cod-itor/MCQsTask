@@ -115,5 +115,6 @@ export const common: Record<keyof typeof en, string> = {
   "offline.questions": "{count} សំណួរ",
   "offline.openedAt": "បានបើកនៅ {date}",
   "offline.backToList": "ត្រឡប់ទៅឯកសារដែលបានរក្សាទុក",
+  "offline.readOnly": "នេះជាច្បាប់ចម្លងដែលបានរក្សាទុកសម្រាប់ប្រើពេលគ្មានអ៊ីនធឺណិត៖ អាចហាត់បានតែប៉ុណ្ណោះ។ ការកែ និងការរក្សាទុក ត្រូវការអ៊ីនធឺណិត។",
   "offline.storageUnavailable": "ឯកសារដែលបានរក្សាទុកមិនអាចប្រើបាននៅក្នុងកម្មវិធីរុករកនេះទេ (ការផ្ទុកត្រូវបានបិទ)។",
 }

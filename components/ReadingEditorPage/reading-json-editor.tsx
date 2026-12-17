@@ -38,8 +38,8 @@ export function ReadingJSONEditor({ passages, onChange }: ReadingJSONEditorProps
 
       // Every passage needs a unique id: the visual editor edits and deletes by id.
       const usedIds = new Set<string>()
-      const withIds = parsed.map((item: any, index: number) => {
-        let id = item && typeof item.id === "string" && item.id ? item.id : passages[index]?.id
+      const withIds = parsed.map((item: any) => {
+        let id = item && typeof item.id === "string" && item.id ? item.id : undefined
         if (!id || usedIds.has(id)) id = crypto.randomUUID()
         usedIds.add(id)
         return item && id === item.id ? item : { ...item, id }

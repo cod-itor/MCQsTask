@@ -7,7 +7,7 @@ import * as db from "./actions/db";
 import { toast } from "sonner";
 import { readLocaleCookie, useT } from "./i18n/client";
 import { translate } from "./i18n/translate";
-import { requireOnline } from "./offline/require-online";
+import { OfflineError, requireOnline } from "./offline/require-online";
 
 // Server actions fail fast with a clear, translated message when there's no connection
 // (instead of a generic network error). Reading data offline still works.
@@ -20,6 +20,7 @@ const savePracticeSet = requireOnline(db.savePracticeSet, offlineMessage);
 const updatePracticeSet = requireOnline(db.updatePracticeSet, offlineMessage);
 const deletePracticeSet = requireOnline(db.deletePracticeSet, offlineMessage);
 import { hostInlineImages } from "./image-upload";
+import { SaveValidationError } from "./save-error";
 
 interface SubjectContextType {
   subjects: Subject[];
@@ -138,13 +139,22 @@ export function SubjectProvider({
   children,
   initialDbSubjects = [],
   serverFetchedAt = 0,
+  readOnly = false,
 }: { 
   children: React.ReactNode
   initialDbSubjects?: any[]
   /** Server time (ms) when initialDbSubjects was read. */
   serverFetchedAt?: number
+  /**
+   * Local copy only (the offline page): every change is refused, so a stale copy
+   * can never overwrite the server's version.
+   */
+  readOnly?: boolean
 }) {
   const t = useT();
+  const assertWritable = () => {
+    if (readOnly) throw new OfflineError(t("offline.readOnly"));
+  };
   // Only needed for the initial state: compute it once, not on every render.
   const [initialData] = useState(() => processDbSubjects(initialDbSubjects));
 
@@ -156,13 +166,16 @@ export function SubjectProvider({
    * Checks a server action result and records when the change was committed.
    * No result means the action redirected (the session expired).
    */
-  const track = <T,>(result: T): NonNullable<T> => {
+  const track = <T,>(result: T): Exclude<NonNullable<T>, { error: string }> => {
     if (!result) throw new Error(t("auth.login.sessionExpired"));
+    // The server refused the save with a reason the user can fix (e.g. "Question 3: …").
+    const refusal = (result as { error?: unknown }).error;
+    if (typeof refusal === "string") throw new SaveValidationError(refusal);
     const serverTime = (result as { serverTime?: unknown }).serverTime;
     if (typeof serverTime === "number" && serverTime > lastMutationAtRef.current) {
       lastMutationAtRef.current = serverTime;
     }
-    return result as NonNullable<T>;
+    return result as Exclude<NonNullable<T>, { error: string }>;
   };
 
   const [subjects, setSubjects] = useState<Subject[]>(initialData.newSubjects);
@@ -247,6 +260,7 @@ export function SubjectProvider({
   };
 
   const createSubject = async (name: string) => {
+    assertWritable();
     const dbSub = track(await createDbSubject(name));
     const newSubject: Subject = {
       id: dbSub.id,
@@ -263,11 +277,13 @@ export function SubjectProvider({
   };
 
   const renameSubject = async (id: string, newName: string) => {
+    assertWritable();
     track(await renameDbSubject(id, newName));
     setSubjects((prev) => prev.map((s) => (s.id === id ? { ...s, name: newName } : s)));
   };
 
   const deleteSubject = async (id: string) => {
+    assertWritable();
     track(await deleteDbSubject(id));
     setSubjects((prev) => prev.filter((s) => s.id !== id));
 
@@ -284,6 +300,7 @@ export function SubjectProvider({
   };
 
   const toggleFavorite = async (id: string) => {
+    assertWritable();
     const subject = subjects.find(s => s.id === id);
     if (!subject) return;
     
@@ -293,6 +310,7 @@ export function SubjectProvider({
   };
 
   const createMcqSet = async (subjectId: string, name: string, initialMcqs: MCQ[] = []) => {
+    assertWritable();
     const dbSet = track(await savePracticeSet(subjectId, name, 'mcq', initialMcqs));
     const newSet: MCQSet = {
       id: dbSet.id,
@@ -311,6 +329,7 @@ export function SubjectProvider({
   };
 
   const updateMcqSet = async (subjectId: string, setId: string, rawMcqs: MCQ[]) => {
+    assertWritable();
     const set = mcqSets[subjectId]?.find(s => s.id === setId);
     if (!set) throw new Error(t("subjects.fileNotFound"));
 
@@ -328,6 +347,7 @@ export function SubjectProvider({
   };
 
   const renameMcqSet = async (subjectId: string, setId: string, newName: string) => {
+    assertWritable();
     const set = mcqSets[subjectId]?.find(s => s.id === setId);
     if (!set) return;
     
@@ -342,6 +362,7 @@ export function SubjectProvider({
   };
 
   const deleteMcqSet = async (subjectId: string, setId: string) => {
+    assertWritable();
     track(await deletePracticeSet(setId));
     setMcqSets(prev => ({
       ...prev,
@@ -359,6 +380,7 @@ export function SubjectProvider({
   };
 
   const createReadingSet = async (subjectId: string, name: string, initialPassages: ReadingPassage[] = []) => {
+    assertWritable();
     const dbSet = track(await savePracticeSet(subjectId, name, 'reading', initialPassages));
     const newSet: ReadingSet = {
       id: dbSet.id,
@@ -375,6 +397,7 @@ export function SubjectProvider({
   };
 
   const updateReadingSet = async (subjectId: string, setId: string, rawPassages: ReadingPassage[]) => {
+    assertWritable();
     const set = readingSets[subjectId]?.find(s => s.id === setId);
     if (!set) throw new Error(t("subjects.fileNotFound"));
 
@@ -389,6 +412,7 @@ export function SubjectProvider({
   };
 
   const renameReadingSet = async (subjectId: string, setId: string, newName: string) => {
+    assertWritable();
     const set = readingSets[subjectId]?.find(s => s.id === setId);
     if (!set) return;
     
@@ -403,6 +427,7 @@ export function SubjectProvider({
   };
 
   const deleteReadingSet = async (subjectId: string, setId: string) => {
+    assertWritable();
     track(await deletePracticeSet(setId));
     setReadingSets(prev => ({
       ...prev,
@@ -417,6 +442,7 @@ export function SubjectProvider({
   };
 
   const createListeningSet = async (subjectId: string, name: string, rawQuestions: ListeningQuestion[] = []) => {
+    assertWritable();
     // Upload new images to Storage; any that can't be uploaded stay inline.
     const { content: initialQuestions } = await hostInlineImages(rawQuestions);
     const dbSet = track(await savePracticeSet(subjectId, name, 'listening', initialQuestions));
@@ -435,6 +461,7 @@ export function SubjectProvider({
   };
 
   const updateListeningSet = async (subjectId: string, setId: string, rawQuestions: ListeningQuestion[]) => {
+    assertWritable();
     const set = listeningSets[subjectId]?.find(s => s.id === setId);
     if (!set) throw new Error(t("subjects.fileNotFound"));
 
@@ -452,6 +479,7 @@ export function SubjectProvider({
   };
 
   const renameListeningSet = async (subjectId: string, setId: string, newName: string) => {
+    assertWritable();
     const set = listeningSets[subjectId]?.find(s => s.id === setId);
     if (!set) return;
     
@@ -466,6 +494,7 @@ export function SubjectProvider({
   };
 
   const deleteListeningSet = async (subjectId: string, setId: string) => {
+    assertWritable();
     track(await deletePracticeSet(setId));
     setListeningSets(prev => ({
       ...prev,

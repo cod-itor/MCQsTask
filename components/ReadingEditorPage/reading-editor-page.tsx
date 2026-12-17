@@ -33,6 +33,7 @@ import { ImportBehaviorModal } from "@/components/MCQEditorPage/import-behavior-
 import { EditorActionsMenu } from "@/components/MCQEditorPage/editor-actions-menu";
 import { HowToImportModal } from "@/components/how-to-import-modal";
 import { parseReadingJSONFile, exportReadingToJSON } from "@/lib/reading-file-handler";
+import { saveErrorMessage } from "@/lib/save-error";
 import { toast } from "sonner";
 import { validateReadingPassages } from "@/lib/reading-validation";
 import type { ReadingPassage } from "@/lib/types";
@@ -202,7 +203,7 @@ export function ReadingEditorPage({
       try {
         newId = await createReadingSet(activeSubjectId, defaultName, pendingImportPassages);
       } catch (error) {
-        toast.error(t("readingEditor.createFailed", { name: truncateName(defaultName) }));
+        toast.error(saveErrorMessage(error, t("readingEditor.createFailed", { name: truncateName(defaultName) })));
         // Let the import dialog stay open so the user can retry.
         throw error;
       }
@@ -284,8 +285,8 @@ export function ReadingEditorPage({
       setTimeout(() => {
         onReadingLoaded();
       }, 1500);
-    } catch {
-      toast.error(t("readingEditor.saveFailed"));
+    } catch (error) {
+      toast.error(saveErrorMessage(error, t("readingEditor.saveFailed")));
     } finally {
       setIsSaving(false);
     }

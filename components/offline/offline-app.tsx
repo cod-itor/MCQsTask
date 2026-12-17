@@ -13,7 +13,9 @@ import { useI18n } from "@/lib/i18n/client"
 import { LOCALE_INTL } from "@/lib/i18n/config"
 import { useIsOffline } from "@/components/pwa/offline-banner"
 import {
+  clearOfflineSets,
   getOfflineSet,
+  hasSessionCookie,
   listOfflineSets,
   type OfflineSet,
   type OfflineSetKind,
@@ -56,7 +58,12 @@ function SavedSetList({ onOpen }: { onOpen: (set: OfflineSet) => void }) {
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    listOfflineSets()
+    // /offline is public: with no session on this browser (signed out, e.g. a shared
+    // device), the saved copies are removed instead of shown. A signed-in user who
+    // is offline keeps the session cookie, so their sets stay available.
+    const ready = hasSessionCookie() ? Promise.resolve() : clearOfflineSets()
+    ready
+      .then(() => listOfflineSets())
       .then(setSets)
       .catch(() => setFailed(true))
   }, [])
@@ -173,7 +180,8 @@ function OfflinePractice({ set, onBack }: { set: OfflineSet; onBack: () => void 
     },
   ])
   return (
-    <SubjectProvider initialDbSubjects={dbSubjects}>
+    // Read-only: a stale local copy must never overwrite the server version.
+    <SubjectProvider initialDbSubjects={dbSubjects} readOnly>
       <SelectSavedSet set={set} />
       <OfflinePracticeScreen kind={set.kind} onBack={onBack} />
     </SubjectProvider>
@@ -196,7 +204,7 @@ function SelectSavedSet({ set }: { set: OfflineSet }) {
 
 function OfflinePracticeScreen({ kind, onBack }: { kind: OfflineSetKind; onBack: () => void }) {
   const { darkMode } = useDarkMode()
-  if (kind === "mcq") return <PracticeTest onBack={onBack} darkMode={darkMode} />
+  if (kind === "mcq") return <PracticeTest onBack={onBack} darkMode={darkMode} readOnly />
   if (kind === "reading") return <ReadingPractice onBack={onBack} darkMode={darkMode} />
   return <ListeningPractice onBack={onBack} darkMode={darkMode} />
 }

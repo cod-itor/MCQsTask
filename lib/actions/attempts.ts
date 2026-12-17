@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/supabase/get-user'
 import { z } from 'zod'
 import { lapseReview, newReviewSchedule } from '@/lib/progress/sm2'
 import type { AttemptSummary } from '@/lib/progress/stats'
+import { isMissingTableError } from '@/lib/prisma-errors'
 
 // Progress tracking. Saving an attempt must never interrupt studying, so these
 // actions return `{ ok: false }` instead of redirecting when the session is gone.
@@ -51,7 +52,17 @@ function mcqIds(content: unknown): Set<string> {
  * Saves a finished session. For MCQ practice and exams, every wrong answer also
  * creates (or resets) a review item for "Review my mistakes".
  */
-export async function recordAttempt(input: AttemptInput): Promise<{ ok: boolean }> {
+export async function recordAttempt(input: AttemptInput): Promise<{ ok: boolean; unavailable?: boolean }> {
+  try {
+    return await saveAttempt(input)
+  } catch (error) {
+    // Progress tables not created yet (migration pending): skip quietly.
+    if (isMissingTableError(error)) return { ok: false, unavailable: true }
+    throw error
+  }
+}
+
+async function saveAttempt(input: AttemptInput): Promise<{ ok: boolean }> {
   const user = await getCurrentUser()
   if (!user) return { ok: false }
   const parsed = attemptSchema.safeParse(input)
@@ -143,7 +154,9 @@ export async function getProgressData(): Promise<ProgressData | null> {
   const user = await getCurrentUser()
   if (!user) return null
   const since = new Date(Date.now() - 366 * 24 * 60 * 60 * 1000)
-  const [attempts, dueCount] = await Promise.all([
+  let attempts, dueCount
+  try {
+    ;[attempts, dueCount] = await Promise.all([
     prisma.attempt.findMany({
       where: { userId: user.id, createdAt: { gte: since } },
       orderBy: { createdAt: 'desc' },
@@ -161,7 +174,12 @@ export async function getProgressData(): Promise<ProgressData | null> {
       },
     }),
     prisma.reviewItem.count({ where: { userId: user.id, dueAt: { lte: new Date() } } }),
-  ])
+    ])
+  } catch (error) {
+    // Progress tables not created yet (migration pending): show the empty state.
+    if (isMissingTableError(error)) return { attempts: [], dueCount: 0 }
+    throw error
+  }
   return {
     attempts: attempts.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() })),
     dueCount,

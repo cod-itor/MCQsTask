@@ -24,12 +24,16 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useIsMobile } from "@/components/ui/use-mobile"
 import { useT } from "@/lib/i18n/client"
+import { resultsWithUniqueIds } from "@/lib/question-keys"
 
 interface ReadingPracticeProps {
   onBack: () => void
   darkMode: boolean
   onOpenMobileSidebar?: () => void
 }
+
+/** Key for a question's answer within the current passage. */
+const answerKey = (questionIndex: number) => String(questionIndex)
 
 const EMPTY_PASSAGES: ReadingPassage[] = [];
 
@@ -85,8 +89,8 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
   }
 
   const handleSubmit = () => {
-    const unansweredCount = currentPassage.questions.filter(q => {
-      const ans = answers[q.id];
+    const unansweredCount = currentPassage.questions.filter((q, i) => {
+      const ans = answers[answerKey(i)];
       return !ans || ans.trim() === "";
     }).length;
 
@@ -100,9 +104,9 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
 
     // Save the passage's result to Progress in the background.
     if (currentSet) {
-      const results = currentPassage.questions.map((q) => ({
+      const results = currentPassage.questions.map((q, i) => ({
         questionId: q.id,
-        correct: (answers[q.id]?.trim().toLowerCase() || "") === q.answer.trim().toLowerCase(),
+        correct: (answers[answerKey(i)]?.trim().toLowerCase() || "") === q.answer.trim().toLowerCase(),
       }))
       saveAttempt({
         practiceSetId: currentSet.id,
@@ -110,7 +114,8 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
         score: results.filter((r) => r.correct).length,
         total: results.length,
         durationMs: Math.max(0, Date.now() - passageStartRef.current),
-        results: results.filter((r) => typeof r.questionId === "string" && r.questionId !== ""),
+        // Per-question results only where the id names exactly one question.
+        results: resultsWithUniqueIds(results, currentPassage.questions),
       })
     }
   }
@@ -135,8 +140,8 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
   const calculateScore = () => {
     if (!currentPassage) return 0
     let correct = 0
-    currentPassage.questions.forEach((q) => {
-      const userAnswer = answers[q.id]?.trim().toLowerCase() || ""
+    currentPassage.questions.forEach((q, i) => {
+      const userAnswer = answers[answerKey(i)]?.trim().toLowerCase() || ""
       const correctAnswer = q.answer.trim().toLowerCase()
       if (userAnswer === correctAnswer) {
         correct++
@@ -146,8 +151,10 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
   }
 
   const renderQuestion = (q: ReadingQuestion, index: number) => {
+    // Answers are keyed by position: older passages can have missing or repeated ids.
+    const qKey = answerKey(index)
     const parts = q.text.split("[blank]")
-    const userAnswer = answers[q.id] || ""
+    const userAnswer = answers[qKey] || ""
     const isCorrect = isSubmitted && userAnswer.trim().toLowerCase() === q.answer.trim().toLowerCase()
     const isIncorrect = isSubmitted && userAnswer.trim().toLowerCase() !== q.answer.trim().toLowerCase()
     const hasBlank = q.text.includes("[blank]")
@@ -155,7 +162,7 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
     // Determine which options to use for this question (local or global)
     // We filter out options that have been used by OTHER questions
     const usedByOthers = Object.entries(answers)
-      .filter(([id, _]) => id !== q.id)
+      .filter(([id, _]) => id !== qKey)
       .map(([_, val]) => val)
 
     const optionsToUse = (q.options && q.options.length > 0
@@ -181,7 +188,7 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
 
     if (!hasBlank) {
       return (
-        <div key={q.id} className="mb-8">
+        <div key={qKey} className="mb-8">
           <div className="flex items-start mb-4">
             <span className={`font-bold mr-3 mt-1 ${"text-muted-foreground"}`}>
               {index + 1}.
@@ -220,7 +227,7 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
                 <button
                   key={optIndex}
                   disabled={isSubmitted}
-                  onClick={() => !isSubmitted && handleAnswerChange(q.id, opt)}
+                  onClick={() => !isSubmitted && handleAnswerChange(qKey, opt)}
                   className={btnClass}
                 >
                   <div className="flex items-center gap-3">
@@ -294,7 +301,7 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
     }
 
     return (
-      <div key={q.id} className="mb-6 leading-8">
+      <div key={qKey} className="mb-6 leading-8">
         <div className="flex items-start">
           <span className={`font-bold mr-2 mt-1.5 ${"text-muted-foreground"}`}>
             {index + 1}.
@@ -307,9 +314,9 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
                   <span className="inline-flex items-center align-middle relative">
                     {optionsToUse.length > 0 ? (
                       <Popover
-                        open={openPopoverId === q.id}
+                        open={openPopoverId === qKey}
                         onOpenChange={(open) => {
-                          if (!isSubmitted) setOpenPopoverId(open ? q.id : null)
+                          if (!isSubmitted) setOpenPopoverId(open ? qKey : null)
                         }}
                       >
                         <PopoverTrigger asChild>
@@ -324,7 +331,7 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
                               e.preventDefault()
                               const droppedData = e.dataTransfer.getData("text/plain")
                               if (droppedData) {
-                                handleAnswerChange(q.id, droppedData)
+                                handleAnswerChange(qKey, droppedData)
                               }
                             }}
                           >
@@ -346,7 +353,7 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
                                     key={opt}
                                     value={opt}
                                     onSelect={() => {
-                                      handleAnswerChange(q.id, opt)
+                                      handleAnswerChange(qKey, opt)
                                       setOpenPopoverId(null)
                                     }}
                                   >
@@ -367,7 +374,7 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
                         type="text"
                         className={textInputClass}
                         value={userAnswer}
-                        onChange={(e) => handleAnswerChange(q.id, e.target.value)}
+                        onChange={(e) => handleAnswerChange(qKey, e.target.value)}
                         disabled={isSubmitted}
                         placeholder="..."
                         onDragOver={(e) => {
@@ -378,7 +385,7 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
                           e.preventDefault()
                           const droppedData = e.dataTransfer.getData("text/plain")
                           if (droppedData) {
-                            handleAnswerChange(q.id, droppedData)
+                            handleAnswerChange(qKey, droppedData)
                           }
                         }}
                       />
@@ -501,6 +508,8 @@ export default function ReadingPractice({ onBack, darkMode, onOpenMobileSidebar 
               ) : (
                 <Button
                   onClick={() => {
+                    // A new try: its attempt is timed from now.
+                    passageStartRef.current = Date.now()
                     setAnswers({})
                     setIsSubmitted(false)
                     setSubmitError(null)

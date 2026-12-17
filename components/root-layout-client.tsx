@@ -13,7 +13,7 @@ import { ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
 import { truncateName } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
-import { ensureOfflineOwner } from "@/lib/offline/store";
+import { clearOfflineSets, ensureOfflineOwner } from "@/lib/offline/store";
 import type { NavPage } from "@/components/navbar";
 
 interface RootLayoutClientProps {
@@ -36,9 +36,11 @@ export default function RootLayoutClient({ children, isLoggedIn, username, userI
 
   const hasToastedRef = useRef(false);
 
-  // A different account on this device: drop the previous account's offline copies.
+  // Offline copies belong to the signed-in account only.
   useEffect(() => {
+    // Signed out (e.g. a shared device after the session ended): remove any saved copies.
     if (userId) void ensureOfflineOwner(userId);
+    else void clearOfflineSets();
   }, [userId]);
   
   useEffect(() => {

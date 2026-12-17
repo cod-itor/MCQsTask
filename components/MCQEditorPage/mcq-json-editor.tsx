@@ -51,9 +51,10 @@ export function MCQJSONEditor({
         return;
       }
       // Every question needs a unique id: the visual editor edits and deletes by id.
+      // Items without one get a new id (never the id of whatever was at that position).
       const usedIds = new Set<string>();
-      const withIds = parsed.map((item: any, index: number) => {
-        let id = typeof item.id === "string" && item.id ? item.id : mcqs[index]?.id;
+      const withIds = parsed.map((item: any) => {
+        let id = typeof item.id === "string" && item.id ? item.id : undefined;
         if (!id || usedIds.has(id)) id = crypto.randomUUID();
         usedIds.add(id);
         return id === item.id ? item : { ...item, id };

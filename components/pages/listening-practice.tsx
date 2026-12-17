@@ -12,6 +12,7 @@ import { Pause, Play, RefreshCw, Volume2, ArrowLeft, Check, XCircle, RotateCcw, 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/lib/i18n/client";
+import { resultsWithUniqueIds } from "@/lib/question-keys";
 import { rich } from "@/lib/i18n/rich";
 import { m, AnimatePresence, LazyMotion, MotionConfig, useAnimation, PanInfo, useMotionValue, useTransform } from "framer-motion";
 
@@ -101,19 +102,22 @@ export default function ListeningPractice({
   useEffect(() => {
     if (queue.length > 0 || history.length === 0 || attemptSavedRef.current || !currentSet) return;
     attemptSavedRef.current = true;
-    const firstAnswer = new Map<string, boolean>();
+    // First answer per card, keyed by the card itself: older decks can have
+    // missing or repeated ids.
+    const firstAnswer = new Map<object, { questionId: unknown; correct: boolean }>();
     for (const entry of history) {
-      const id = entry.card?.id;
-      if (typeof id === "string" && id !== "" && !firstAnswer.has(id)) firstAnswer.set(id, entry.action === "know");
+      const card = entry.card;
+      if (card && !firstAnswer.has(card)) firstAnswer.set(card, { questionId: card.id, correct: entry.action === "know" });
     }
-    const results = [...firstAnswer].map(([questionId, correct]) => ({ questionId, correct }));
+    const all = [...firstAnswer.values()];
     saveAttempt({
       practiceSetId: currentSet.id,
       mode: "listening",
-      score: results.filter((r) => r.correct).length,
-      total: results.length,
+      score: all.filter((r) => r.correct).length,
+      total: all.length,
       durationMs: Math.max(0, Date.now() - sessionStartRef.current),
-      results,
+      // Per-question results only where the id names exactly one card.
+      results: resultsWithUniqueIds(all, questions),
     });
   }, [queue.length, history, currentSet, saveAttempt]);
 

@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/supabase/get-user'
 import { z } from 'zod'
 import { scheduleReview } from '@/lib/progress/sm2'
 import type { MCQ } from '@/lib/types'
+import { isMissingTableError } from '@/lib/prisma-errors'
 
 const MAX_SESSION = 50
 
@@ -35,7 +36,12 @@ function isUsableMcq(value: unknown): value is MCQ {
 export async function getDueReviewCount(): Promise<number> {
   const user = await getCurrentUser()
   if (!user) return 0
-  return prisma.reviewItem.count({ where: { userId: user.id, dueAt: { lte: new Date() } } })
+  try {
+    return await prisma.reviewItem.count({ where: { userId: user.id, dueAt: { lte: new Date() } } })
+  } catch (error) {
+    if (isMissingTableError(error)) return 0
+    throw error
+  }
 }
 
 /**
@@ -46,6 +52,17 @@ export async function getDueReviewCount(): Promise<number> {
 export async function getReviewQueue(): Promise<ReviewCard[] | null> {
   const user = await getCurrentUser()
   if (!user) return null
+  try {
+    return await loadReviewQueue(user.id)
+  } catch (error) {
+    // Review table not created yet (migration pending): nothing to review.
+    if (isMissingTableError(error)) return []
+    throw error
+  }
+}
+
+async function loadReviewQueue(userId: string): Promise<ReviewCard[]> {
+  const user = { id: userId }
 
   const items = await prisma.reviewItem.findMany({
     where: { userId: user.id, dueAt: { lte: new Date() } },

@@ -12,5 +12,6 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function ReviewPage() {
   const cards = await getReviewQueue()
   if (!cards) redirect("/login")
-  return <ReviewSession cards={cards} />
+  // A new queue (after "Check for more") starts a fresh session.
+  return <ReviewSession key={cards.map((c) => c.itemId).join(",")} cards={cards} />
 }

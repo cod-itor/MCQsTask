@@ -14,15 +14,21 @@ import { Check, X } from "lucide-react";
 import { useAttemptSaver } from "@/lib/progress/use-attempt-saver";
 import { useT } from "@/lib/i18n/client";
 import { OfflineError } from "@/lib/offline/require-online";
+import { hasUniqueIds, resultsWithUniqueIds } from "@/lib/question-keys";
 
 interface PracticeTestProps {
   onBack: () => void;
   darkMode: boolean;
   onOpenMobileSidebar?: () => void;
+  /** Practice only, no editing (the offline page works on a local copy). */
+  readOnly?: boolean;
 }
 
 interface ShuffledQuestion {
   id: string;
+  /** Position in the saved set. Older sets can have missing or repeated ids, so
+   *  this (not the id) is what links a shown question back to its source. */
+  srcIndex: number;
   q: string;
   opts: string[];
   answer: number;
@@ -34,12 +40,13 @@ interface ShuffledQuestion {
 const EMPTY_MCQS: MCQ[] = [];
 
 /** Builds the question shown in practice, optionally with its options mixed. */
-const toDisplayQuestion = (q: MCQ, mixOptions: boolean): ShuffledQuestion => {
+const toDisplayQuestion = (q: MCQ, mixOptions: boolean, srcIndex: number): ShuffledQuestion => {
   if (mixOptions) {
     // Create array of [option, originalIndex] pairs
     const shuffledOptions = shuffleArray(q.opts.map((opt, idx) => ({ opt, idx })));
     return {
       id: q.id,
+      srcIndex,
       q: q.q,
       opts: shuffledOptions.map((item) => item.opt),
       // Find new position of correct answer
@@ -51,6 +58,7 @@ const toDisplayQuestion = (q: MCQ, mixOptions: boolean): ShuffledQuestion => {
   }
   return {
     id: q.id,
+    srcIndex,
     q: q.q,
     opts: q.opts,
     answer: q.answer,
@@ -58,6 +66,15 @@ const toDisplayQuestion = (q: MCQ, mixOptions: boolean): ShuffledQuestion => {
     originalOpts: q.opts,
     originalAnswer: q.answer,
   };
+};
+
+/**
+ * Where a shown question's source is in `mcqs` now: by id when every id is unique
+ * (survives reordering by a server refresh), otherwise by its saved position.
+ */
+const sourceIndexOf = (shown: ShuffledQuestion, mcqs: MCQ[]): number => {
+  if (hasUniqueIds(mcqs)) return mcqs.findIndex((m) => m.id === shown.id);
+  return shown.srcIndex < mcqs.length ? shown.srcIndex : -1;
 };
 
 /** True when the shown question still matches the saved one. */
@@ -71,6 +88,7 @@ export default function PracticeTest({
   onBack,
   darkMode,
   onOpenMobileSidebar,
+  readOnly = false,
 }: PracticeTestProps) {
   const t = useT();
   const { activeSubjectId, activeMcqSetId, getMcqSet, subjects, updateMcqSet, isSelectionReady } =
@@ -81,7 +99,7 @@ export default function PracticeTest({
   const setId = currentSet?.id ?? null;
 
   const [displayQuestions, setDisplayQuestions] = useState<ShuffledQuestion[]>(
-    () => mcqs.map((q) => toDisplayQuestion(q, false))
+    () => mcqs.map((q, i) => toDisplayQuestion(q, false, i))
   );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
@@ -119,7 +137,7 @@ export default function PracticeTest({
         const q = latest.displayQuestions[Number(idx)];
         return q ? { questionId: q.id, correct: picked === q.answer } : null;
       })
-      .filter((r): r is { questionId: string; correct: boolean } => r !== null && typeof r.questionId === "string" && r.questionId !== "");
+      .filter((r): r is { questionId: string; correct: boolean } => r !== null);
     if (results.length === 0) return;
     run.saved = true;
     saveAttempt({
@@ -128,7 +146,8 @@ export default function PracticeTest({
       score: results.filter((r) => r.correct).length,
       total: results.length,
       durationMs: Math.max(0, Date.now() - run.startedAt),
-      results,
+      // Per-question results only where the id names exactly one question.
+      results: resultsWithUniqueIds(results, mcqsRef.current),
     });
   };
   const startRun = () => {
@@ -169,14 +188,14 @@ export default function PracticeTest({
   // changes, when Shuffle/Mix is toggled, or when leaving retry mode.
   useEffect(() => {
     startRun();
-    let questions = [...mcqsRef.current];
+    let questions = mcqsRef.current.map((q, srcIndex) => ({ q, srcIndex }));
 
     // Shuffle questions if enabled
     if (shuffle) {
       questions = shuffleArray(questions);
     }
 
-    setDisplayQuestions(questions.map((q) => toDisplayQuestion(q, mixOptions)));
+    setDisplayQuestions(questions.map(({ q, srcIndex }) => toDisplayQuestion(q, mixOptions, srcIndex)));
     setCurrentIndex(0);
     setAnswers({});
     setChecked({});
@@ -186,13 +205,13 @@ export default function PracticeTest({
   // fresh data arrives from the server), update them in place and keep progress.
   useEffect(() => {
     setDisplayQuestions((prev) => {
-      const byId = new Map(mcqs.map((m) => [m.id, m]));
       let changed = false;
       const next = prev.map((shown) => {
-        const src = byId.get(shown.id);
-        if (!src || hasSameContent(src, shown)) return shown;
+        const srcIndex = sourceIndexOf(shown, mcqs);
+        const src = srcIndex === -1 ? undefined : mcqs[srcIndex];
+        if (!src || (srcIndex === shown.srcIndex && hasSameContent(src, shown))) return shown;
         changed = true;
-        return toDisplayQuestion(src, mixOptions);
+        return toDisplayQuestion(src, mixOptions, srcIndex);
       });
       return changed ? next : prev;
     });
@@ -246,23 +265,25 @@ export default function PracticeTest({
 
   // The editor works on the saved question (original option order, all fields),
   // not on the shuffled copy shown in practice.
-  const editingSource =
-    editingQuestionIndex !== null
-      ? mcqs.find((m) => m.id === displayQuestions[editingQuestionIndex]?.id)
-      : undefined;
+  const editingShown = editingQuestionIndex !== null ? displayQuestions[editingQuestionIndex] : undefined;
+  const editingSourceIndex = editingShown ? sourceIndexOf(editingShown, mcqs) : -1;
+  const editingSource = editingSourceIndex === -1 ? undefined : mcqs[editingSourceIndex];
 
   const handleSaveQuestion = async (updatedMcq: MCQ) => {
-    if (!activeSubjectId || !activeMcqSetId) return;
+    if (readOnly || !activeSubjectId || !activeMcqSetId) return;
+    // Matched by position: older sets can have missing or repeated ids.
+    const srcIndex = editingSourceIndex;
+    if (srcIndex === -1) return;
 
-    const original = mcqs.find((q) => q.id === updatedMcq.id);
+    const original = mcqs[srcIndex];
     // Merge so fields the editor doesn't show (like the study tips) are kept.
     const merged: MCQ = { ...original, ...updatedMcq };
-    const updated = mcqs.map((q) => (q.id === merged.id ? merged : q));
+    const updated = mcqs.map((q, i) => (i === srcIndex ? merged : q));
 
     try {
       await updateMcqSet(activeSubjectId, activeMcqSetId, updated);
       // The edited question may have new options: let it be answered again.
-      const shownIndex = displayQuestions.findIndex((q) => q.id === merged.id);
+      const shownIndex = displayQuestions.findIndex((q) => sourceIndexOf(q, updated) === srcIndex);
       if (shownIndex !== -1) {
         const without = (prev: Record<number, number>) => {
           const next = { ...prev };
@@ -350,15 +371,11 @@ export default function PracticeTest({
                 : `${currentSubject?.name || t("practice.fallbackSubject")} > ${currentSet?.name || t("practice.fallbackSet")}`}
             </h1>
             <div className="flex gap-2 flex-wrap">
-              <Button
-                variant="outline"
-                onClick={handleEditMcqs}
-                className={`${
-                  ""
-                }`}
-              >
-                {t("practice.editQuestion")}
-              </Button>
+              {!readOnly && (
+                <Button variant="outline" onClick={handleEditMcqs}>
+                  {t("practice.editQuestion")}
+                </Button>
+              )}
               <Button variant="outline" onClick={onBack}>
                 {t("common.back")}
               </Button>
@@ -370,7 +387,7 @@ export default function PracticeTest({
             </div>
           </div>
 
-          {editingQuestionIndex !== null && editingSource ? (
+          {!readOnly && editingQuestionIndex !== null && editingSource ? (
             <QuestionEditor
               key={`edit-${editingQuestionIndex}`}
               mode="edit"
@@ -604,6 +621,8 @@ export default function PracticeTest({
                     <Button
                       variant="outline"
                       onClick={() => {
+                        // A new pass: record it as its own attempt.
+                        startRun();
                         setCurrentIndex(0);
                         setAnswers({});
                         setChecked({});

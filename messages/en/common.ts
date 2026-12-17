@@ -114,5 +114,6 @@ export const common = {
   "offline.questions": "{count} question|{count} questions",
   "offline.openedAt": "Opened {date}",
   "offline.backToList": "Back to saved sets",
+  "offline.readOnly": "This is a saved offline copy: practise only. Editing and saving need a connection.",
   "offline.storageUnavailable": "Saved sets aren't available in this browser (storage is blocked).",
 } satisfies Record<string, string>

@@ -20,7 +20,8 @@ export function useAttemptSaver() {
       try {
         recordAttempt(input)
           .then((result) => {
-            if (!result?.ok) warn()
+            // `unavailable`: progress isn't set up on this server yet, nothing to warn about.
+            if (!result?.ok && !result?.unavailable) warn()
           })
           .catch(warn)
       } catch {

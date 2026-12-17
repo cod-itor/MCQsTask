@@ -26,9 +26,3 @@ export async function getRequestOrigin(): Promise<string> {
 export async function getEmailConfirmRedirect(): Promise<string> {
   return `${await getRequestOrigin()}/auth/confirm`
 }
-
-/** Allows only same-site relative paths ("/home"), never "//evil.com" or full URLs. */
-export function safeNextPath(next: string | null | undefined, fallback = '/home'): string {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return fallback
-  return next
-}

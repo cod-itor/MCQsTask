@@ -36,6 +36,20 @@ anon key and RLS. The image migration script (step 6) needs
 `SUPABASE_SERVICE_ROLE_KEY`, but only on your machine, only for that one run.
 **Never add the service role key to Vercel.**
 
+## Supabase settings to check (Dashboard, no SQL)
+
+Sign-up, email confirmation and the `?next=` return after sign-in depend on these:
+
+| Where | Setting | Value |
+|---|---|---|
+| Authentication → URL Configuration | **Site URL** | `https://mcqs-task.vercel.app` |
+| Authentication → URL Configuration | **Redirect URLs** | `https://mcqs-task.vercel.app/**`. The `/**` wildcard covers `https://mcqs-task.vercel.app/auth/confirm` (the email-link handler); add that exact URL as well if you prefer explicit entries. Keep `http://localhost:3000/**` for local development. |
+| Authentication → Emails → Templates → **Confirm signup** (and **Magic Link**, if used) | Body | Must include `{{ .Token }}`: the app's verify page has a box for the code from the email. Keep a confirmation link too: either the default `{{ .ConfirmationURL }}`, or `{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=email` (both are handled by `/auth/confirm`). |
+| Authentication → Providers → Email | **Email OTP length** | `6` (the code box accepts exactly 6 digits). |
+
+After changing them, test by signing up with a new address. Both the link and the
+6-digit code should work.
+
 ## Order of operations
 
 The code is safe to deploy **before** the migrations run. Image uploads fall back to

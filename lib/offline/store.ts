@@ -140,3 +140,15 @@ async function checkOwner(userId: string): Promise<void> {
     // Storage blocked: nothing is saved either.
   }
 }
+
+/**
+ * True when the browser holds a Supabase session cookie ("sb-<project>-auth-token",
+ * possibly split into .0/.1 chunks). @supabase/ssr sets it readable by scripts and
+ * removes it on sign-out, so its absence means nobody is signed in on this browser.
+ */
+export function hasSessionCookie(): boolean {
+  if (typeof document === "undefined") return false
+  return document.cookie
+    .split(";")
+    .some((c) => /^\s*sb-[^=]+-auth-token(\.\d+)?=./.test(c))
+}

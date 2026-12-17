@@ -4,8 +4,10 @@ import prisma from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/supabase/get-user'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
-import { cleanupOrphanedImages } from '@/lib/image-cleanup'
 import { ensureQuestionIds } from '@/lib/question-ids'
+import { parseContent } from '@/lib/content-validation'
+import { getT } from '@/lib/i18n/server'
+import type { TFunction } from '@/lib/i18n/translate'
 
 // These actions don't call revalidatePath: the client context applies each
 // change itself, so re-sending every subject and file after each save isn't needed.
@@ -20,19 +22,19 @@ const idSchema = z.string().trim().min(1).max(100)
 const nameSchema = z.string().trim().min(1, 'Name is required').max(200, 'Name is too long')
 const practiceTypeSchema = z.enum(['mcq', 'reading', 'listening'])
 
-const mcqItemSchema = z
-  .object({ q: z.string(), opts: z.array(z.unknown()), answer: z.number() })
-  .passthrough()
-const readingItemSchema = z
-  .object({ content: z.string(), questions: z.array(z.unknown()) })
-  .passthrough()
-const listeningItemSchema = z.object({ q: z.string() }).passthrough()
+// Content checks live in lib/content-validation.ts (pure, unit-tested).
 
-const contentSchemaByType = {
-  mcq: z.array(mcqItemSchema),
-  reading: z.array(readingItemSchema),
-  listening: z.array(listeningItemSchema),
-} as const
+/**
+ * A save that was refused for a reason the user can fix. Returned instead of
+ * thrown, because thrown messages don't reach the browser in production.
+ */
+export type SaveRefusal = { error: string }
+
+/** Why a file name can't be used, in the user's language (null when it's fine). */
+function nameError(value: unknown, t: TFunction): string | null {
+  if (nameSchema.safeParse(value).success) return null
+  return typeof value === 'string' && value.trim().length > 200 ? t('save.nameTooLong') : t('save.nameRequired')
+}
 
 function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown, label: string): T {
   const result = schema.safeParse(value)
@@ -111,12 +113,6 @@ export async function deleteSubject(id: string) {
   const user = await requireUser()
   const validId = parseOrThrow(idSchema, id, 'subject id')
 
-  // Remember the images its listening sets use, to delete them afterwards.
-  const listeningSets = await prisma.practiceSet.findMany({
-    where: { subjectId: validId, type: 'listening', subject: { userId: user.id } },
-    select: { content: true },
-  })
-
   await prisma.subject.delete({
     where: {
       id: validId,
@@ -124,7 +120,9 @@ export async function deleteSubject(id: string) {
     }
   })
 
-  await cleanupOrphanedImages(user.id, listeningSets.map((set) => set.content))
+  // Storage images are intentionally NOT deleted here: exported files and other
+  // users' copies may still point at them. TODO: a grace-period sweep of
+  // objects that no PracticeSet has referenced for N days.
 
   return { serverTime: Date.now() }
 }
@@ -170,13 +168,15 @@ export async function toggleFavoriteSubject(id: string, isFavorite: boolean) {
 export async function savePracticeSet(subjectId: string, title: string, type: string, content: unknown) {
   const user = await requireUser()
   const validSubjectId = parseOrThrow(idSchema, subjectId, 'subject id')
-  const validTitle = parseOrThrow(nameSchema, title, 'file name')
+  const t = await getT()
+  const titleError = nameError(title, t)
+  if (titleError) return { error: titleError } satisfies SaveRefusal
+  const validTitle = nameSchema.parse(title)
   const validType = parseOrThrow(practiceTypeSchema, type, 'file type')
+  const parsed = parseContent(validType, content, t)
+  if (!parsed.ok) return { error: parsed.error } satisfies SaveRefusal
   // Every question gets a stable id (progress and review refer to it).
-  const validContent = ensureQuestionIds(
-    validType,
-    parseOrThrow(contentSchemaByType[validType] as z.ZodType<unknown>, content, 'file content')
-  )
+  const validContent = ensureQuestionIds(validType, parsed.data)
 
   // Verify they own the subject
   const subject = await prisma.subject.findUnique({
@@ -215,9 +215,7 @@ export async function deletePracticeSet(id: string) {
     where: { id: validId }
   })
 
-  if (practiceSet.type === 'listening') {
-    await cleanupOrphanedImages(user.id, [practiceSet.content])
-  }
+  // Images are kept (see deleteSubject).
 
   return { serverTime: Date.now() }
 }
@@ -229,7 +227,6 @@ export async function deletePracticeSet(id: string) {
 export async function updatePracticeSet(id: string, title: string, content?: unknown) {
   const user = await requireUser()
   const validId = parseOrThrow(idSchema, id, 'file id')
-  const validTitle = parseOrThrow(nameSchema, title, 'file name')
 
   const practiceSet = await prisma.practiceSet.findUnique({
     where: { id: validId },
@@ -240,12 +237,20 @@ export async function updatePracticeSet(id: string, title: string, content?: unk
     throw new Error('Unauthorized')
   }
 
+  // Only a changed title is checked, so a legacy title never blocks saving content.
+  const t = await getT()
+  let validTitle = practiceSet.title
+  if (title !== practiceSet.title) {
+    const titleError = nameError(title, t)
+    if (titleError) return { error: titleError } satisfies SaveRefusal
+    validTitle = nameSchema.parse(title)
+  }
+
   let validContent: unknown = undefined
   if (content !== undefined) {
-    const type = practiceTypeSchema.safeParse(practiceSet.type)
-    // Unknown legacy types: only require an array.
-    const schema = type.success ? contentSchemaByType[type.data] : z.array(z.unknown())
-    validContent = ensureQuestionIds(practiceSet.type, parseOrThrow(schema as z.ZodType<unknown>, content, 'file content'))
+    const parsed = parseContent(practiceSet.type, content, t)
+    if (!parsed.ok) return { error: parsed.error } satisfies SaveRefusal
+    validContent = ensureQuestionIds(practiceSet.type, parsed.data)
   }
 
   const updated = await prisma.practiceSet.update({
@@ -263,11 +268,6 @@ export async function updatePracticeSet(id: string, title: string, content?: unk
     await prisma.reviewItem
       .deleteMany({ where: { practiceSetId: validId, questionId: { notIn: ids } } })
       .catch((error) => console.error('Removing review items of deleted questions failed:', error))
-  }
-
-  // Images replaced or removed in this edit.
-  if (validContent !== undefined && practiceSet.type === 'listening') {
-    await cleanupOrphanedImages(user.id, [practiceSet.content])
   }
 
   return { ...updated, serverTime: Date.now() }

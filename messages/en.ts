@@ -16,6 +16,7 @@ import { landing } from "./en/landing"
 import { progress } from "./en/progress"
 import { review } from "./en/review"
 import { share } from "./en/share"
+import { save } from "./en/save"
 
 export const en = {
   ...common,
@@ -29,6 +30,7 @@ export const en = {
   ...progress,
   ...review,
   ...share,
+  ...save,
 }
 
 export type MessageKey = keyof typeof en
