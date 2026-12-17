@@ -21,6 +21,7 @@ import { review } from "./km/review"
 import { share } from "./km/share"
 import { save } from "./km/save"
 import { workspace } from "./km/workspace"
+import { files } from "./km/files"
 
 export const km: Record<MessageKey, string> = {
   ...common,
@@ -36,4 +37,5 @@ export const km: Record<MessageKey, string> = {
   ...share,
   ...save,
   ...workspace,
+  ...files,
 }

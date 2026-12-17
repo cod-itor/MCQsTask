@@ -60,7 +60,7 @@ export function EditorActionsMenu({
           <Button
             variant="outline"
             size="icon"
-            className="size-11 shrink-0 md:size-9"
+            className="size-11 shrink-0 lg:size-9"
             aria-label={t("editorShared.moreActions")}
             title={t("editorShared.moreActions")}
           >
@@ -69,7 +69,7 @@ export function EditorActionsMenu({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-52">
           {onImport && (
-            <DropdownMenuItem onClick={onImport} className="min-h-11 md:min-h-8">
+            <DropdownMenuItem onClick={onImport} className="min-h-11 lg:min-h-8">
               <Upload aria-hidden="true" />
               {t("editorUi.importMenu")}
             </DropdownMenuItem>
@@ -87,7 +87,7 @@ export function EditorActionsMenu({
           <DropdownMenuItem
             onClick={onExport}
             disabled={!hasMcqs}
-            className="min-h-11 md:min-h-8"
+            className="min-h-11 lg:min-h-8"
           >
             <Download aria-hidden="true" />
             {t("editorShared.exportJson")}
@@ -95,7 +95,7 @@ export function EditorActionsMenu({
           <DropdownMenuItem
             onClick={() => setShowRollbackDialog(true)}
             disabled={!canRollback}
-            className="min-h-11 md:min-h-8"
+            className="min-h-11 lg:min-h-8"
           >
             <RotateCcw aria-hidden="true" />
             {t("editorShared.revertToLastSave")}
@@ -105,7 +105,7 @@ export function EditorActionsMenu({
             variant="destructive"
             onClick={() => setShowClearDialog(true)}
             disabled={!hasMcqs}
-            className="min-h-11 md:min-h-8"
+            className="min-h-11 lg:min-h-8"
           >
             <Trash2 aria-hidden="true" />
             {t("editorShared.removeAllMenu")}
@@ -126,13 +126,13 @@ export function EditorActionsMenu({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="h-11 md:h-9">{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogCancel className="h-11 lg:h-9">{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 onRollback();
                 setShowRollbackDialog(false);
               }}
-              className="h-11 md:h-9"
+              className="h-11 lg:h-9"
             >
               {t("editorShared.revertConfirm")}
             </AlertDialogAction>
@@ -150,13 +150,13 @@ export function EditorActionsMenu({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="h-11 md:h-9">{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogCancel className="h-11 lg:h-9">{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 onClearAll();
                 setShowClearDialog(false);
               }}
-              className={`h-11 md:h-9 ${destructiveAction}`}
+              className={`h-11 lg:h-9 ${destructiveAction}`}
             >
               {t("editorShared.clearConfirm")}
             </AlertDialogAction>

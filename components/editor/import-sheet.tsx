@@ -30,7 +30,7 @@ const isJsonFile = (file: File) =>
 
 /**
  * One panel for importing: drop or choose a JSON file, see the expected format
- * right there, then choose how to add it — no dialogs stacked on dialogs.
+ * right there, then choose how to add it in a dialog (the panel steps aside for it).
  */
 export function ImportSheet({
   open,
@@ -71,94 +71,91 @@ export function ImportSheet({
   };
 
   return (
-    <Sheet
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && hasPending) onDiscardPending();
-        onOpenChange(next);
-      }}
-    >
-      <SheetContent side="right" className="w-full gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-lg">
-        <SheetHeader className="border-b p-4 pr-12">
-          <SheetTitle>{t("editorUi.importTitle")}</SheetTitle>
-          <SheetDescription>{t("editorUi.importDescription")}</SheetDescription>
-        </SheetHeader>
+    <>
+      {/* Picking a file. Once one is read and needs a choice, the choices dialog takes over. */}
+      <Sheet open={open && !hasPending} onOpenChange={(next) => !hasPending && onOpenChange(next)}>
+        <SheetContent side="right" className="w-full gap-0 overflow-y-auto overscroll-contain p-0 sm:max-w-lg">
+          <SheetHeader className="border-b p-4 pr-12">
+            <SheetTitle>{t("editorUi.importTitle")}</SheetTitle>
+            <SheetDescription>{t("editorUi.importDescription")}</SheetDescription>
+          </SheetHeader>
 
-        <div className="space-y-6 p-4">
-          {hasPending ? (
-            <ImportChoices
-              active={hasPending}
-              newMcqs={pendingItems}
-              existingMcqCount={existingCount}
-              onConfirm={onConfirm}
-              formatCount={formatCount}
-              onDone={() => onOpenChange(false)}
-              onCancel={onDiscardPending}
+          <div className="space-y-6 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            <input
+              ref={inputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                // Reset so choosing the same file again still triggers an import.
+                e.target.value = "";
+                void handleFile(file);
+              }}
             />
-          ) : (
-            <>
-              <input
-                ref={inputRef}
-                type="file"
-                accept=".json,application/json"
-                className="hidden"
-                tabIndex={-1}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+              className={cn(
+                "flex flex-col items-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors",
+                dragging ? "border-primary bg-primary/5" : "border-border bg-muted/30"
+              )}
+            >
+              <span
                 aria-hidden="true"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  // Reset so choosing the same file again still triggers an import.
-                  e.target.value = "";
-                  void handleFile(file);
-                }}
-              />
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={onDrop}
-                className={cn(
-                  "flex flex-col items-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors",
-                  dragging ? "border-primary bg-primary/5" : "border-border bg-muted/30"
-                )}
+                className="mb-3 flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary"
               >
-                <span
-                  aria-hidden="true"
-                  className="mb-3 flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary"
-                >
-                  {reading ? (
-                    <Loader2 className="size-6 animate-spin motion-reduce:animate-none" />
-                  ) : (
-                    <FileUp className="size-6" />
-                  )}
-                </span>
-                <p id={hintId} className="font-medium">
-                  {dragging ? t("editorUi.dropActive") : t("editorUi.dropHere")}
-                </p>
-                <p className="mt-1 mb-4 text-sm text-muted-foreground">{t("editorUi.dropOr")}</p>
-                <Button
-                  onClick={() => inputRef.current?.click()}
-                  aria-describedby={hintId}
-                  pending={reading}
-                  pendingText={t("editorUi.readingFile")}
-                  className="h-11 md:h-9"
-                >
-                  <Upload aria-hidden="true" />
-                  {t("editorUi.chooseFile")}
-                </Button>
-              </div>
+                {reading ? (
+                  <Loader2 className="size-6 animate-spin motion-reduce:animate-none" />
+                ) : (
+                  <FileUp className="size-6" />
+                )}
+              </span>
+              <p id={hintId} className="font-medium">
+                {dragging ? t("editorUi.dropActive") : t("editorUi.dropHere")}
+              </p>
+              <p className="mt-1 mb-4 text-sm text-muted-foreground">{t("editorUi.dropOr")}</p>
+              <Button
+                onClick={() => inputRef.current?.click()}
+                aria-describedby={hintId}
+                pending={reading}
+                pendingText={t("editorUi.readingFile")}
+                className="h-11 lg:h-9"
+              >
+                <Upload aria-hidden="true" />
+                {t("editorUi.chooseFile")}
+              </Button>
+            </div>
 
-              <section aria-labelledby={`${hintId}-format`}>
-                <h3 id={`${hintId}-format`} className="text-sm font-semibold">
-                  {t("editorUi.formatHeading")}
-                </h3>
-                <ImportFormatHelp category={category} />
-              </section>
-            </>
-          )}
-        </div>
-      </SheetContent>
-    </Sheet>
+            <section aria-labelledby={`${hintId}-format`}>
+              <h3 id={`${hintId}-format`} className="text-sm font-semibold">
+                {t("editorUi.formatHeading")}
+              </h3>
+              <ImportFormatHelp category={category} />
+            </section>
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <ImportChoices
+        active={open && hasPending}
+        newMcqs={pendingItems}
+        existingMcqCount={existingCount}
+        onConfirm={onConfirm}
+        formatCount={formatCount}
+        onDone={() => onOpenChange(false)}
+        onCancel={() => {
+          onDiscardPending();
+          onOpenChange(false);
+        }}
+        onChooseAnother={onDiscardPending}
+      />
+    </>
   );
 }

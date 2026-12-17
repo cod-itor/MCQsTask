@@ -40,7 +40,8 @@ export default function SubjectSidebar({
 
   const handleSubjectClick = (subjectId: string) => {
     setActiveSubject(subjectId);
-    if (!pathname.startsWith('/mcqs')) {
+    // The files page shows the chosen subject's files; anywhere else, open its dashboard.
+    if (!pathname.startsWith('/mcqs') && !pathname.startsWith('/library')) {
       router.push('/mcqs');
     }
     if (onClose) {

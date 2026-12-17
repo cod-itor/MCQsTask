@@ -187,7 +187,7 @@ export function ReadingPassageForm({ value, onChange, autoFocus = false }: Readi
                     onClick={() => removeQuestion(q.id, number)}
                     aria-label={t("readingEditor.removeQuestionNumber", { number })}
                     title={t("readingEditor.removeQuestion")}
-                    className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-9"
+                    className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive lg:size-9"
                   >
                     <Trash2 aria-hidden="true" />
                   </Button>
@@ -244,7 +244,7 @@ export function ReadingPassageForm({ value, onChange, autoFocus = false }: Readi
           })}
         </ol>
 
-        <Button variant="outline" onClick={addQuestion} className="h-11 w-full border-dashed md:h-9">
+        <Button variant="outline" onClick={addQuestion} className="h-11 w-full border-dashed lg:h-9">
           <Plus aria-hidden="true" />
           {t("readingEditor.addQuestion")}
         </Button>

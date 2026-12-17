@@ -29,15 +29,16 @@ interface NavbarProps {
   onCreateSubject?: () => void;
   currentPage?: NavPage;
   isLoggedIn?: boolean;
+  /** Whether the subjects drawer (opened by the menu button on phones) is open. */
+  subjectsOpen?: boolean;
 }
 
-export type NavPage = "home" | "mcqs" | "progress" | "review" | "about";
+export type NavPage = "home" | "mcqs" | "library" | "about";
 
 const NAV_LINKS: { href: string; label: MessageKey; page: NavPage; signedInOnly?: boolean; signedOutOnly?: boolean }[] = [
   { href: "/home", label: "nav.home", page: "home", signedOutOnly: true },
   { href: "/mcqs", label: "nav.mcqs", page: "mcqs" },
-  { href: "/progress", label: "nav.progress", page: "progress", signedInOnly: true },
-  { href: "/review", label: "nav.review", page: "review", signedInOnly: true },
+  { href: "/library", label: "nav.library", page: "library", signedInOnly: true },
   { href: "/about", label: "nav.about", page: "about", signedOutOnly: true },
 ];
 
@@ -64,6 +65,7 @@ export default function Navbar({
   onOpenMobileSidebar,
   currentPage = "home",
   isLoggedIn = false,
+  subjectsOpen = false,
 }: NavbarProps) {
   const t = useT();
   const links = NAV_LINKS.filter((link) => (isLoggedIn ? !link.signedOutOnly : !link.signedInOnly));
@@ -178,6 +180,8 @@ export default function Navbar({
                 size="icon"
                 onClick={onOpenMobileSidebar}
                 aria-label={t("nav.openSubjects")}
+                aria-haspopup="dialog"
+                aria-expanded={subjectsOpen}
                 className="size-11 rounded-full md:hidden"
               >
                 <Menu className="size-5" aria-hidden="true" />

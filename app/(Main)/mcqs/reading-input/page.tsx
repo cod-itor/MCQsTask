@@ -2,6 +2,7 @@
 
 import ReadingInput from "@/components/pages/reading-input"
 import { useRouter } from "next/navigation"
+import { editorReturnPath } from "@/lib/editor-return"
 import { useDarkMode } from "@/lib/dark-mode-context"
 import { useEffect } from "react"
 
@@ -13,8 +14,9 @@ export default function ReadingInputPage() {
     router.push("/mcqs")
   }
 
+  // Back to where the editor was opened from (the files page or the dashboard).
   const handleBack = () => {
-    router.push("/mcqs")
+    router.push(editorReturnPath())
   }
 
   useEffect(() => {

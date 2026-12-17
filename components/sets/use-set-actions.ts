@@ -11,10 +11,12 @@ import type { ListeningSet, MCQSet, ReadingSet } from "@/lib/types";
 export type SetCategory = "mcq" | "reading" | "Audio Flashcard";
 export type AnyCategorySet = MCQSet | ReadingSet | ListeningSet;
 type Pending = { type: "rename" | "delete" | "create"; id?: string } | null;
+/** Where a failure message goes: a dialog shows it inside itself instead of a toast. */
+type ActionOptions = { onError?: (message: string) => void };
 
 /**
  * Create, rename, delete and open the files of one type in the active subject.
- * Shared by the dashboard's library and the file picker, with the same messages
+ * Shared by the library page and the file picker, with the same messages
  * and per-button progress.
  */
 export function useSetActions(category: SetCategory) {
@@ -33,6 +35,8 @@ export function useSetActions(category: SetCategory) {
 
   /** Offline: say so; otherwise the action's own message. */
   const failure = (err: unknown, fallback: string) => (err instanceof OfflineError ? err.message : fallback);
+  const report = (message: string, opts?: ActionOptions) =>
+    opts?.onError ? opts.onError(message) : toast.error(message);
 
   const setActive = (id: string) => {
     if (category === "mcq") ctx.setActiveMcqSet(id);
@@ -41,7 +45,7 @@ export function useSetActions(category: SetCategory) {
   };
 
   /** Creates a file and makes it active. Returns its id, or null when it failed (already reported). */
-  const create = async (name: string): Promise<string | null> => {
+  const create = async (name: string, opts?: ActionOptions): Promise<string | null> => {
     if (!subjectId) return null;
     const finalName = name.trim() || t("sets.defaultName", { number: sets.length + 1 });
     setPending({ type: "create" });
@@ -56,7 +60,7 @@ export function useSetActions(category: SetCategory) {
       toast.success(t("sets.created", { name: truncateName(finalName) }));
       return id;
     } catch (err) {
-      toast.error(failure(err, t("sets.createFailed")));
+      report(failure(err, t("sets.createFailed")), opts);
       return null;
     } finally {
       setPending(null);
@@ -64,7 +68,7 @@ export function useSetActions(category: SetCategory) {
   };
 
   /** Renames a file. Resolves true when done (or nothing changed), false when it failed. */
-  const rename = async (id: string, name: string): Promise<boolean> => {
+  const rename = async (id: string, name: string, opts?: ActionOptions): Promise<boolean> => {
     const trimmed = name.trim();
     const current = sets.find((s) => s.id === id);
     if (!subjectId || !trimmed || trimmed === current?.name) return true;
@@ -76,7 +80,7 @@ export function useSetActions(category: SetCategory) {
       toast.success(t("sets.renamed", { name: truncateName(trimmed) }));
       return true;
     } catch (err) {
-      toast.error(failure(err, t("sets.renameFailed")));
+      report(failure(err, t("sets.renameFailed")), opts);
       return false;
     } finally {
       setPending(null);
@@ -84,7 +88,7 @@ export function useSetActions(category: SetCategory) {
   };
 
   /** Deletes a file. Resolves true when done, false when it failed. */
-  const remove = async (id: string): Promise<boolean> => {
+  const remove = async (id: string, opts?: ActionOptions): Promise<boolean> => {
     if (!subjectId) return false;
     const name = sets.find((s) => s.id === id)?.name ?? t("sets.fileFallback");
     setPending({ type: "delete", id });
@@ -95,7 +99,7 @@ export function useSetActions(category: SetCategory) {
       toast.success(t("sets.deleted", { name: truncateName(name) }));
       return true;
     } catch (err) {
-      toast.error(failure(err, t("sets.deleteFailed")));
+      report(failure(err, t("sets.deleteFailed")), opts);
       return false;
     } finally {
       setPending(null);

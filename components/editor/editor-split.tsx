@@ -1,8 +1,8 @@
 "use client";
 
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, Plus, SearchX, Trash2 } from "lucide-react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronLeft, ChevronRight, CornerDownLeft, Plus, SearchX, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -66,6 +66,105 @@ export function moveItem<T extends WithId>(setItems: SetItems<T>, id: string, di
     [next[i], next[j]] = [next[j], next[i]];
     return next;
   });
+}
+
+/** Rows rendered on the first paint; the rest follow in chunks, so 1,000 items open fast. */
+const FIRST_ROWS = 60;
+const MORE_ROWS = 200;
+
+interface ListRowProps {
+  item: WithId;
+  number: number;
+  isSelected: boolean;
+  chip: string;
+  selectedClass: string;
+  removeLabel: string;
+  removeTitle: string;
+  srName: string;
+  onSelectId: (id: string) => void;
+  onRemoveId: (id: string) => void;
+  renderRow: (item: never, number: number) => React.ReactNode;
+}
+
+/**
+ * One list row. Memoized on the item, its number, selection and labels only, so
+ * selecting or editing one item re-renders one or two rows, not all 300.
+ */
+const ListRow = memo(
+  function ListRow({
+    item,
+    number,
+    isSelected,
+    chip,
+    selectedClass,
+    removeLabel,
+    removeTitle,
+    srName,
+    onSelectId,
+    onRemoveId,
+    renderRow,
+  }: ListRowProps) {
+    return (
+      <li
+        data-row-id={item.id}
+        className={cn(
+          // Off-screen rows skip layout and paint.
+          "group flex items-stretch rounded-xl border bg-card transition-colors [contain-intrinsic-size:auto_76px] [content-visibility:auto]",
+          isSelected ? selectedClass : "hover:border-foreground/20"
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => onSelectId(item.id)}
+          aria-current={isSelected ? "true" : undefined}
+          className="flex min-h-14 min-w-0 flex-1 items-start gap-3 rounded-l-xl p-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          <span
+            aria-hidden="true"
+            className={cn(
+              "flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1 text-xs font-semibold tabular-nums",
+              chip
+            )}
+          >
+            {number}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="sr-only">{srName}: </span>
+            {renderRow(item as never, number)}
+          </span>
+        </button>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => onRemoveId(item.id)}
+          aria-label={removeLabel}
+          title={removeTitle}
+          className="m-1 size-11 shrink-0 self-center text-muted-foreground hover:bg-destructive/10 hover:text-destructive lg:size-9 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
+        >
+          <Trash2 className="size-5 lg:size-4" aria-hidden="true" />
+        </Button>
+      </li>
+    );
+  },
+  (a, b) =>
+    a.item === b.item &&
+    a.number === b.number &&
+    a.isSelected === b.isSelected &&
+    a.chip === b.chip &&
+    a.selectedClass === b.selectedClass &&
+    a.removeLabel === b.removeLabel &&
+    a.srName === b.srName
+);
+
+/** How many rows to render: a first screenful, then the rest in chunks after paint. */
+function useIncrementalCount(total: number) {
+  const [count, setCount] = useState(FIRST_ROWS);
+  useEffect(() => {
+    if (count >= total) return;
+    const timer = window.setTimeout(() => setCount((c) => c + MORE_ROWS), 16);
+    return () => window.clearTimeout(timer);
+  }, [count, total]);
+  return count;
 }
 
 interface EditorSplitProps<T extends WithId> {
@@ -154,6 +253,27 @@ export function EditorSplit<T extends WithId>({
 
   const go = (item: T | null) => item && onSelect(item.id, { open: true });
 
+  // Stable handlers for the memoized rows (they always call the latest props).
+  const latest = useRef({ onSelect, remove: (_id: string) => {} });
+  const selectRow = useCallback((id: string) => latest.current.onSelect(id, { open: true }), []);
+  const removeRow = useCallback((id: string) => latest.current.remove(id), []);
+
+  const rendered = useIncrementalCount(displayed.length);
+  // Always render far enough to include the selected row.
+  const visibleRows = displayed.slice(0, Math.max(rendered, displayIndex + 1));
+
+  // "Go to #": open item n of the whole file.
+  const jumpId = useId();
+  const [jump, setJump] = useState("");
+  const jumpTo = (e: React.FormEvent) => {
+    e.preventDefault();
+    const n = Number.parseInt(jump, 10);
+    if (!Number.isFinite(n) || items.length === 0) return;
+    const target = items[Math.min(Math.max(n, 1), items.length) - 1];
+    setJump("");
+    onSelect(target.id, { open: true });
+  };
+
   const remove = (id: string) => {
     const number = numberById.get(id) ?? 0;
     const idx = displayed.findIndex((i) => i.id === id);
@@ -162,12 +282,15 @@ export function EditorSplit<T extends WithId>({
     if (neighbour) onSelect(neighbour.id, { open: mobileView === "detail" });
     else onMobileViewChange("list");
   };
+  useEffect(() => {
+    latest.current = { onSelect, remove };
+  });
 
   const addButton = (className?: string) => (
     <Button
       onClick={onAdd}
       title={t("editorUi.addShortcut", { label: addLabel, keys: `${mod}+Enter` })}
-      className={cn("h-11 md:h-9", a.button, className)}
+      className={cn("h-11 lg:h-9", a.button, className)}
     >
       <Plus aria-hidden="true" />
       {addLabel}
@@ -189,6 +312,27 @@ export function EditorSplit<T extends WithId>({
       >
         <div className="sticky top-0 z-10 shrink-0 space-y-2 border-b bg-background p-3 lg:static">
           {search}
+          {items.length > 1 ? (
+            <form onSubmit={jumpTo} className="flex items-center gap-2" role="search" aria-label={t("editorUi.jumpLabel")}>
+              <label htmlFor={jumpId} className="shrink-0 text-sm text-muted-foreground">
+                {t("editorUi.jumpLabel")}
+              </label>
+              <input
+                id={jumpId}
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="off"
+                value={jump}
+                onChange={(e) => setJump(e.target.value.replace(/\D/g, "").slice(0, 5))}
+                placeholder={t("editorUi.jumpPlaceholder", { total: items.length })}
+                className="h-11 w-28 min-w-0 rounded-md border border-input bg-background px-3 text-base tabular-nums outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:h-9 lg:text-sm dark:bg-input/30"
+              />
+              <Button type="submit" variant="outline" disabled={!jump} className="h-11 shrink-0 lg:h-9" aria-label={t("editorUi.jumpGo")}>
+                <CornerDownLeft aria-hidden="true" />
+                <span className="hidden sm:inline">{t("editorUi.jumpGo")}</span>
+              </Button>
+            </form>
+          ) : null}
           {addButton("hidden w-full lg:inline-flex")}
         </div>
         {displayed.length === 0 ? (
@@ -199,55 +343,29 @@ export function EditorSplit<T extends WithId>({
           </div>
         ) : (
           <ol className="flex-1 space-y-1.5 p-3 lg:overflow-y-auto">
-            {displayed.map((item) => {
+            {visibleRows.map((item) => {
               const number = numberById.get(item.id) ?? 0;
-              const isSelected = item.id === selectedId;
               return (
-                <li
+                <ListRow
                   key={item.id}
-                  data-row-id={item.id}
-                  className={cn(
-                    "group flex items-stretch rounded-xl border bg-card transition-colors",
-                    isSelected ? a.selected : "hover:border-foreground/20"
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelect(item.id, { open: true })}
-                    aria-current={isSelected ? "true" : undefined}
-                    className="flex min-h-14 min-w-0 flex-1 items-start gap-3 rounded-l-xl p-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "flex size-7 shrink-0 items-center justify-center rounded-md text-xs font-semibold tabular-nums",
-                        a.chip
-                      )}
-                    >
-                      {number}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="sr-only">{itemName(number)}: </span>
-                      {renderRow(item, number)}
-                    </span>
-                  </button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => remove(item.id)}
-                    aria-label={t("editorUi.removeItem", { item: itemName(number) })}
-                    title={t("editorUi.remove")}
-                    className="m-1 size-11 shrink-0 self-center text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-9 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </Button>
-                </li>
+                  item={item}
+                  number={number}
+                  isSelected={item.id === selectedId}
+                  chip={a.chip}
+                  selectedClass={a.selected}
+                  srName={itemName(number)}
+                  removeLabel={t("editorUi.removeItem", { item: itemName(number) })}
+                  removeTitle={t("editorUi.remove")}
+                  onSelectId={selectRow}
+                  onRemoveId={removeRow}
+                  renderRow={renderRow as (item: never, number: number) => React.ReactNode}
+                />
               );
             })}
           </ol>
         )}
         {/* Phones: add without scrolling back up. */}
-        <div className="sticky bottom-0 z-10 mt-auto border-t bg-background/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
+        <div className="editor-bottom-bar sticky bottom-0 z-10 mt-auto border-t bg-background/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
           {addButton("w-full")}
         </div>
       </section>
@@ -268,7 +386,7 @@ export function EditorSplit<T extends WithId>({
                 onClick={() => onMobileViewChange("list")}
                 className="h-11 shrink-0 gap-1 px-2 lg:hidden"
               >
-                <ArrowLeft aria-hidden="true" />
+                <ArrowLeft className="size-5" aria-hidden="true" />
                 {t("editorUi.backToList")}
               </Button>
               <h2 className="min-w-0 flex-1 truncate px-1 text-sm font-semibold lg:text-base">
@@ -309,9 +427,9 @@ export function EditorSplit<T extends WithId>({
                 disabled={selectedIndex <= 0}
                 aria-label={t("editorUi.moveUp")}
                 title={t("editorUi.moveUp")}
-                className="size-11 md:size-9"
+                className="size-11 lg:size-9"
               >
-                <ArrowUp aria-hidden="true" />
+                <ArrowUp className="size-5 lg:size-4" aria-hidden="true" />
               </Button>
               <Button
                 variant="ghost"
@@ -320,9 +438,9 @@ export function EditorSplit<T extends WithId>({
                 disabled={selectedIndex < 0 || selectedIndex >= items.length - 1}
                 aria-label={t("editorUi.moveDown")}
                 title={t("editorUi.moveDown")}
-                className="size-11 md:size-9"
+                className="size-11 lg:size-9"
               >
-                <ArrowDown aria-hidden="true" />
+                <ArrowDown className="size-5 lg:size-4" aria-hidden="true" />
               </Button>
               <Button
                 variant="ghost"
@@ -330,9 +448,9 @@ export function EditorSplit<T extends WithId>({
                 onClick={() => remove(selected.id)}
                 aria-label={t("editorUi.removeItem", { item: itemName(selectedNumber) })}
                 title={t("editorUi.remove")}
-                className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-9"
+                className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive lg:size-9"
               >
-                <Trash2 aria-hidden="true" />
+                <Trash2 className="size-5 lg:size-4" aria-hidden="true" />
               </Button>
             </div>
 
@@ -343,7 +461,9 @@ export function EditorSplit<T extends WithId>({
             {/* Phones: previous / next and add, always in reach. */}
             <nav
               aria-label={t("editorUi.itemNavigation")}
-              className="sticky bottom-0 z-10 flex items-center gap-2 border-t bg-background/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden"
+              // editor-bottom-bar: hidden on phones while a field is being typed in (see globals.css),
+              // so it never sits over the field above the on-screen keyboard.
+              className="editor-bottom-bar sticky bottom-0 z-10 flex items-center gap-2 border-t bg-background/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden"
             >
               <Button
                 variant="outline"
@@ -353,7 +473,7 @@ export function EditorSplit<T extends WithId>({
                 aria-label={t("editorUi.previous")}
                 className="size-11"
               >
-                <ChevronLeft aria-hidden="true" />
+                <ChevronLeft className="size-5" aria-hidden="true" />
               </Button>
               <span className="min-w-16 text-center text-sm font-medium text-muted-foreground tabular-nums">
                 {t("editorUi.position", { current: selectedNumber, total: items.length })}
@@ -366,7 +486,7 @@ export function EditorSplit<T extends WithId>({
                 aria-label={t("editorUi.next")}
                 className="size-11"
               >
-                <ChevronRight aria-hidden="true" />
+                <ChevronRight className="size-5" aria-hidden="true" />
               </Button>
               {addButton("ml-auto flex-1")}
             </nav>

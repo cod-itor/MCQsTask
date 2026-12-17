@@ -15,6 +15,7 @@ import { truncateName } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 import { clearOfflineSets, ensureOfflineOwner } from "@/lib/offline/store";
 import type { NavPage } from "@/components/navbar";
+import { UserNameProvider } from "@/lib/user-context";
 
 interface RootLayoutClientProps {
   children: React.ReactNode;
@@ -75,19 +76,19 @@ export default function RootLayoutClient({ children, isLoggedIn, username, userI
     (window as any).closeDesktopSidebar = () => setDesktopSidebarOpen(false);
   }
 
-  // Sidebar is only shown on /mcqs AND if the user is logged in
-  const showSidebar = pathname.startsWith("/mcqs") && isLoggedIn;
+  // The subjects sidebar: on the dashboard and the files page, signed in only.
+  const showSidebar = (pathname.startsWith("/mcqs") || pathname.startsWith("/library")) && isLoggedIn;
   
   const gapFixPage =
     pathname === "/" ||
     pathname === "/home" ||
     pathname === "/about" ||
-    pathname.startsWith("/mcqs");
+    pathname.startsWith("/mcqs") ||
+    pathname.startsWith("/library");
 
   const getCurrentPage = (): NavPage => {
     if (pathname.startsWith("/mcqs")) return "mcqs";
-    if (pathname.startsWith("/progress")) return "progress";
-    if (pathname.startsWith("/review")) return "review";
+    if (pathname.startsWith("/library")) return "library";
     if (pathname === "/about") return "about";
     return "home";
   };
@@ -104,6 +105,7 @@ export default function RootLayoutClient({ children, isLoggedIn, username, userI
           onCreateSubject={handleCreateSubject}
           currentPage={getCurrentPage()}
           isLoggedIn={isLoggedIn}
+          subjectsOpen={mobileDrawerOpen}
         />
       )}
 
@@ -160,7 +162,9 @@ export default function RootLayoutClient({ children, isLoggedIn, username, userI
             />
 
             {/* Main Content */}
-            <div className="flex-1 min-w-0 overflow-x-hidden">{children}</div>
+            <div className="flex-1 min-w-0 overflow-x-hidden">
+              <UserNameProvider value={isLoggedIn ? (username ?? null) : null}>{children}</UserNameProvider>
+            </div>
           </div>
         </div>
       </main>

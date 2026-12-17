@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { FolderOpen, Headphones, Plus, Sparkles, Upload } from "lucide-react";
 import { useSubjects } from "@/lib/subject-context";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import {
   LeaveEditorDialog,
   useEditorShortcuts,
   type EditorView,
+  useImportFromUrl,
 } from "@/components/editor/editor-shell";
 import { useEditorSelection } from "@/components/editor/editor-split";
 import { ImportSheet } from "@/components/editor/import-sheet";
@@ -73,10 +74,12 @@ export function ListeningEditorPage({ darkMode, onBack }: ListeningEditorPagePro
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
   const currentSet = getListeningSet(activeSubjectId, activeListeningSetId);
   const contentLoaded = !currentSet || isSetContentLoaded(currentSet);
-  const hasUnsavedChanges = !areListsEqual(questions, lastValidQuestions);
+  // Cheap: unchanged items share references, so only edited ones are compared.
+  const hasUnsavedChanges = useMemo(() => !areListsEqual(questions, lastValidQuestions), [questions, lastValidQuestions]);
 
   // Warn before a refresh or tab close loses unsaved edits.
   useUnsavedChangesWarning(hasUnsavedChanges);
+  useImportFromUrl(Boolean(activeSubjectId && activeListeningSetId && currentSet) && contentLoaded, () => setImportOpen(true));
 
   // Reloads when another file is opened, or once its content has loaded.
   // (Not on every save: the saved list is applied below, keeping edits made while saving.)
@@ -143,16 +146,15 @@ export function ListeningEditorPage({ darkMode, onBack }: ListeningEditorPagePro
       const defaultName = newSetName?.trim() || t("listeningEditor.newSetName");
       const sizeError = getPayloadSizeError(withoutInlineImages(pendingImportQuestions), t("listeningEditor.sizeHint"), t);
       if (sizeError) {
-        toast.error(sizeError);
+        // Shown in the import dialog, which stays open.
         throw new Error(sizeError);
       }
       let newId: string;
       try {
         newId = await createListeningSet(activeSubjectId, defaultName, pendingImportQuestions);
       } catch (error) {
-        toast.error(saveErrorMessage(error, t("listeningEditor.createFailed", { name: truncateName(defaultName) })));
-        // Keep the choices open so the user can retry.
-        throw error;
+        // Shown in the import dialog, which stays open so the user can retry.
+        throw new Error(saveErrorMessage(error, t("listeningEditor.createFailed", { name: truncateName(defaultName) })));
       }
       setActiveListeningSet(newId);
       setQuestions(pendingImportQuestions);
@@ -322,7 +324,7 @@ export function ListeningEditorPage({ darkMode, onBack }: ListeningEditorPagePro
           title={t("listeningEditor.noFileTitle")}
           body={t("listeningEditor.noFileBody")}
         >
-          <Button variant="outline" onClick={handleBack} className="mt-6 h-11 md:h-9">
+          <Button variant="outline" onClick={handleBack} className="mt-6 h-11 lg:h-9">
             {t("listeningEditor.backToDashboard")}
           </Button>
         </EditorEmptyState>
@@ -334,15 +336,15 @@ export function ListeningEditorPage({ darkMode, onBack }: ListeningEditorPagePro
           body={t("listeningEditor.emptyBody")}
         >
           <div className="mt-6 grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-center">
-            <Button onClick={handleAdd} className={`h-11 md:h-9 ${ACCENT.violet.button}`}>
+            <Button onClick={handleAdd} className={`h-11 lg:h-9 ${ACCENT.violet.button}`}>
               <Plus aria-hidden="true" />
               {t("listeningEditor.addWord")}
             </Button>
-            <Button variant="outline" onClick={() => setImportOpen(true)} className="h-11 md:h-9">
+            <Button variant="outline" onClick={() => setImportOpen(true)} className="h-11 lg:h-9">
               <Upload aria-hidden="true" />
               {t("listeningEditor.importJsonFile")}
             </Button>
-            <Button variant="outline" onClick={handleLoadExample} className="h-11 md:h-9">
+            <Button variant="outline" onClick={handleLoadExample} className="h-11 lg:h-9">
               <Sparkles aria-hidden="true" />
               {t("listeningEditor.loadExample")}
             </Button>

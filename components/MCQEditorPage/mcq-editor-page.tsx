@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { FileJson, FolderOpen, ListChecks, Plus, Sparkles, Upload } from "lucide-react";
 import { useSubjects } from "@/lib/subject-context";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import {
   LeaveEditorDialog,
   useEditorShortcuts,
   type EditorView,
+  useImportFromUrl,
 } from "@/components/editor/editor-shell";
 import { useEditorSelection } from "@/components/editor/editor-split";
 import { ImportSheet } from "@/components/editor/import-sheet";
@@ -75,10 +76,12 @@ export function MCQEditorPage({ darkMode, onBack }: MCQEditorPageProps) {
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
   const currentSet = getMcqSet(activeSubjectId, activeMcqSetId);
   const contentLoaded = !currentSet || isSetContentLoaded(currentSet);
-  const hasUnsavedChanges = !areListsEqual(mcqs, lastValidMcqs);
+  // Cheap: unchanged items share references, so only edited ones are compared.
+  const hasUnsavedChanges = useMemo(() => !areListsEqual(mcqs, lastValidMcqs), [mcqs, lastValidMcqs]);
 
   // Warn before a refresh or tab close loses unsaved edits.
   useUnsavedChangesWarning(hasUnsavedChanges);
+  useImportFromUrl(Boolean(activeSubjectId && activeMcqSetId && currentSet) && contentLoaded, () => setImportOpen(true));
 
   useEffect(() => {
     if (activeSubjectId && activeMcqSetId) {
@@ -144,16 +147,15 @@ export function MCQEditorPage({ darkMode, onBack }: MCQEditorPageProps) {
       const defaultName = newSetName?.trim() || t("mcqEditor.defaultSetName");
       const sizeError = getPayloadSizeError(pendingImportMcqs, undefined, t);
       if (sizeError) {
-        toast.error(sizeError);
+        // Shown in the import dialog, which stays open.
         throw new Error(sizeError);
       }
       let newId: string;
       try {
         newId = await createMcqSet(activeSubjectId, defaultName, pendingImportMcqs);
       } catch (error) {
-        toast.error(saveErrorMessage(error, t("mcqEditor.createFailed", { name: truncateName(defaultName) })));
-        // Keep the choices open so the user can retry.
-        throw error;
+        // Shown in the import dialog, which stays open so the user can retry.
+        throw new Error(saveErrorMessage(error, t("mcqEditor.createFailed", { name: truncateName(defaultName) })));
       }
 
       setActiveMcqSet(newId);
@@ -313,7 +315,7 @@ export function MCQEditorPage({ darkMode, onBack }: MCQEditorPageProps) {
           body={t("mcqEditor.noFileBody")}
         >
           {onBack && (
-            <Button variant="outline" onClick={handleBack} className="mt-6 h-11 md:h-9">
+            <Button variant="outline" onClick={handleBack} className="mt-6 h-11 lg:h-9">
               {t("mcqEditor.backToDashboard")}
             </Button>
           )}
@@ -326,15 +328,15 @@ export function MCQEditorPage({ darkMode, onBack }: MCQEditorPageProps) {
           body={t("mcqEditor.emptyBody")}
         >
           <div className="mt-6 grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-center">
-            <Button onClick={handleAdd} className="h-11 bg-blue-600 text-white hover:bg-blue-700 md:h-9">
+            <Button onClick={handleAdd} className="h-11 bg-blue-600 text-white hover:bg-blue-700 lg:h-9">
               <Plus aria-hidden="true" />
               {t("mcqEditor.addQuestion")}
             </Button>
-            <Button variant="outline" onClick={() => setImportOpen(true)} className="h-11 md:h-9">
+            <Button variant="outline" onClick={() => setImportOpen(true)} className="h-11 lg:h-9">
               <Upload aria-hidden="true" />
               {t("mcqEditor.importJsonFile")}
             </Button>
-            <Button variant="outline" onClick={handleLoadExample} className="h-11 md:h-9">
+            <Button variant="outline" onClick={handleLoadExample} className="h-11 lg:h-9">
               <Sparkles aria-hidden="true" />
               {t("mcqEditor.loadExample")}
             </Button>

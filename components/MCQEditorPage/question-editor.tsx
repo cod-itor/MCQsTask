@@ -172,14 +172,14 @@ export function QuestionForm({ value, onChange, autoFocus = false }: QuestionFor
                   }
                   className="size-11 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 >
-                  <X aria-hidden="true" />
+                  <X className="size-5 lg:size-4" aria-hidden="true" />
                 </Button>
               </li>
             );
           })}
         </ul>
         {value.opts.length < MAX_OPTIONS && (
-          <Button variant="outline" onClick={addOption} className="h-11 w-full border-dashed md:h-9">
+          <Button variant="outline" onClick={addOption} className="h-11 w-full border-dashed lg:h-9">
             <Plus aria-hidden="true" />
             {t("mcqEditor.addOptionLabel", { label: indexToLetter(value.opts.length) })}
           </Button>
@@ -274,7 +274,7 @@ export function QuestionEditor({
               onClick={onPrevious}
               disabled={!onPrevious || questionNumber === 1}
               aria-label={t("mcqEditor.previousQuestion")}
-              className="size-11 md:size-9"
+              className="size-11 lg:size-9"
             >
               <ChevronLeft aria-hidden="true" />
             </Button>
@@ -287,7 +287,7 @@ export function QuestionEditor({
               onClick={onNext}
               disabled={!onNext || questionNumber === totalQuestions}
               aria-label={t("mcqEditor.nextQuestion")}
-              className="size-11 md:size-9"
+              className="size-11 lg:size-9"
             >
               <ChevronRight aria-hidden="true" />
             </Button>
@@ -298,14 +298,14 @@ export function QuestionEditor({
         <QuestionForm value={draft} onChange={setDraft} autoFocus={mode === "add"} />
         {error && <FormAlert>{error}</FormAlert>}
         <div className="flex flex-col-reverse gap-3 border-t pt-5 sm:flex-row sm:justify-end">
-          <Button variant="outline" onClick={onCancel} disabled={isSaving} className="h-11 md:h-9">
+          <Button variant="outline" onClick={onCancel} disabled={isSaving} className="h-11 lg:h-9">
             {t("common.cancel")}
           </Button>
           <Button
             onClick={handleSubmit}
             pending={isSaving}
             pendingText={t("common.saving")}
-            className="h-11 md:h-9"
+            className="h-11 lg:h-9"
           >
             {mode === "add" ? t("mcqEditor.addQuestion") : t("mcqEditor.applyChanges")}
           </Button>

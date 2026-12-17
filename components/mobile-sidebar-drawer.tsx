@@ -13,7 +13,7 @@ interface MobileSidebarDrawerProps {
 }
 
 /**
- * Subjects list on phones. A Radix sheet: focus moves into it, Escape and the
+ * Subjects list on phones. A Radix sheet from the right (like its trigger): focus moves into it, Escape and the
  * backdrop close it, and screen readers announce it as a dialog.
  */
 export default function MobileSidebarDrawer({
@@ -25,7 +25,11 @@ export default function MobileSidebarDrawer({
   const t = useT();
   return (
     <Sheet open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent side="left" className="w-[min(20rem,85vw)] gap-0 p-0 md:hidden">
+      {/* From the right, the same side as its menu button in the navbar. */}
+      <SheetContent
+        side="right"
+        className="w-[min(85vw,360px)] gap-0 border-l-0 p-0 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] shadow-2xl sm:max-w-none md:hidden [&_aside]:border-r-0"
+      >
         <SheetTitle className="sr-only">{t("sidebar.title")}</SheetTitle>
         <SheetDescription className="sr-only">{t("sidebar.sheetDescription")}</SheetDescription>
         <div className="min-h-0 flex-1">

@@ -355,18 +355,18 @@ function WordForm({
                 />
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" onClick={() => fileRef.current?.click()} className="h-11 flex-1 md:h-9">
+                <Button variant="outline" onClick={() => fileRef.current?.click()} className="h-11 flex-1 lg:h-9">
                   <ImagePlus aria-hidden="true" />
                   {t("listeningEditor.replaceImage")}
                 </Button>
-                <Button variant="outline" onClick={onCrop} className="h-11 flex-1 md:h-9">
+                <Button variant="outline" onClick={onCrop} className="h-11 flex-1 lg:h-9">
                   <Crop aria-hidden="true" />
                   {t("listeningEditor.adjustOrCrop")}
                 </Button>
                 <Button
                   variant="outline"
                   onClick={onRemoveImage}
-                  className="h-11 flex-1 text-destructive hover:bg-destructive/10 hover:text-destructive md:h-9 dark:text-red-400"
+                  className="h-11 flex-1 text-destructive hover:bg-destructive/10 hover:text-destructive lg:h-9 dark:text-red-400"
                 >
                   <Trash2 aria-hidden="true" />
                   {t("listeningEditor.removeImage")}
@@ -376,7 +376,7 @@ function WordForm({
           ) : (
             <div className="flex flex-col items-center gap-2 px-4 py-6 text-center">
               <p className="text-sm text-muted-foreground">{t("editorUi.dropImage")}</p>
-              <Button variant="outline" onClick={() => fileRef.current?.click()} className="h-11 md:h-9">
+              <Button variant="outline" onClick={() => fileRef.current?.click()} className="h-11 lg:h-9">
                 <ImagePlus aria-hidden="true" />
                 {t("listeningEditor.addImage")}
               </Button>

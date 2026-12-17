@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { Check, Copy, Link2, Link2Off, Loader2 } from "lucide-react"
+import { Check, Copy, Link2, Link2Off, Loader2, Share2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { DialogError, ResponsiveDialog } from "@/components/ui/responsive-dialog"
 import { createShareLink, disableShareLink, getShareLink } from "@/lib/actions/share"
 import { useT } from "@/lib/i18n/client"
 
@@ -23,6 +23,8 @@ export function ShareDialog({ setId, setName, onOpenChange }: ShareDialogProps) 
   const [pending, setPending] = useState<"create" | "disable" | null>(null)
   const [copied, setCopied] = useState(false)
   const [loadError, setLoadError] = useState(false)
+  // Failures show inside the dialog; it stays open to try again.
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!setId) return
@@ -30,6 +32,7 @@ export function ShareDialog({ setId, setName, onOpenChange }: ShareDialogProps) 
     setSlug(null)
     setCopied(false)
     setLoadError(false)
+    setError(null)
     setLoading(true)
     getShareLink(setId)
       .then((link) => {
@@ -51,13 +54,14 @@ export function ShareDialog({ setId, setName, onOpenChange }: ShareDialogProps) 
   const handleCreate = async () => {
     if (!setId) return
     setPending("create")
+    setError(null)
     try {
       const link = await createShareLink(setId)
       setSlug(link.slug)
       setLoadError(false)
       toast.success(t("share.linkCreated"))
     } catch {
-      toast.error(t("share.createFailed"))
+      setError(t("share.createFailed"))
     } finally {
       setPending(null)
     }
@@ -66,12 +70,13 @@ export function ShareDialog({ setId, setName, onOpenChange }: ShareDialogProps) 
   const handleDisable = async () => {
     if (!setId) return
     setPending("disable")
+    setError(null)
     try {
       await disableShareLink(setId)
       setSlug(null)
       toast.success(t("share.linkDisabled"))
     } catch {
-      toast.error(t("share.disableFailed"))
+      setError(t("share.disableFailed"))
     } finally {
       setPending(null)
     }
@@ -84,48 +89,78 @@ export function ShareDialog({ setId, setName, onOpenChange }: ShareDialogProps) 
       toast.success(t("common.copied"))
       setTimeout(() => setCopied(false), 2000)
     } catch {
-      toast.error(t("share.copyFailed"))
+      setError(t("share.copyFailed"))
     }
   }
 
   return (
-    <Dialog open={!!setId} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t("share.dialogTitle")}</DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">{t("share.dialogBody", { name: setName })}</DialogDescription>
-        </DialogHeader>
-
-        {loading ? (
-          <div className="flex h-24 items-center justify-center text-muted-foreground">
-            <Loader2 className="size-5 animate-spin" aria-label={t("common.loading")} />
-          </div>
-        ) : slug ? (
-          <div className="space-y-3">
-            <div className="flex gap-2">
-              <Input readOnly value={url} aria-label={t("share.linkLabel")} className="h-11 min-w-0 flex-1 font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
-              <Button className="h-11 shrink-0" onClick={handleCopy}>
-                {copied ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
-                {copied ? t("common.copied") : t("common.copy")}
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">{t("share.linkHint")}</p>
-            <Button variant="outline" className="h-11 w-full text-red-600 hover:bg-red-500/10 hover:text-red-600 dark:text-red-400" onClick={handleDisable} disabled={pending !== null}>
-              {pending === "disable" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Link2Off className="size-4" aria-hidden="true" />}
-              {pending === "disable" ? t("share.disabling") : t("share.disable")}
+    <ResponsiveDialog
+      open={!!setId}
+      onOpenChange={onOpenChange}
+      title={t("share.dialogTitle")}
+      description={t("share.dialogBody", { name: setName })}
+      icon={Share2}
+      pending={pending !== null}
+      footer={
+        slug ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              className="text-red-600 hover:bg-red-500/10 hover:text-red-600 dark:text-red-400"
+              onClick={handleDisable}
+              pending={pending === "disable"}
+              pendingText={t("share.disabling")}
+            >
+              <Link2Off aria-hidden="true" />
+              {t("share.disable")}
+            </Button>
+            <Button type="button" onClick={() => onOpenChange(false)} disabled={pending !== null}>
+              {t("common.done")}
+            </Button>
+          </>
+        ) : loading ? null : (
+          <>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={pending !== null}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="button" onClick={handleCreate} pending={pending === "create"} pendingText={t("share.creating")}>
+              <Link2 aria-hidden="true" />
+              {t("share.create")}
+            </Button>
+          </>
+        )
+      }
+    >
+      {loading ? (
+        <div className="flex h-20 items-center justify-center text-muted-foreground" role="status">
+          <Loader2 className="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          <span className="sr-only">{t("common.loading")}</span>
+        </div>
+      ) : slug ? (
+        <div className="space-y-2">
+          <div className="flex gap-2">
+            <Input
+              readOnly
+              value={url}
+              aria-label={t("share.linkLabel")}
+              className="h-11 min-w-0 flex-1 bg-muted/50 font-mono text-xs md:h-10"
+              onFocus={(e) => e.currentTarget.select()}
+            />
+            <Button type="button" className="h-11 shrink-0 md:h-10" onClick={handleCopy} disabled={pending !== null}>
+              {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              {copied ? t("common.copied") : t("common.copy")}
             </Button>
           </div>
-        ) : (
-          <div className="space-y-3">
-            {loadError && <p className="text-sm text-red-600 dark:text-red-400">{t("share.loadFailed")}</p>}
-            <p className="text-sm text-muted-foreground">{t("share.noLink")}</p>
-            <Button className="h-11 w-full" onClick={handleCreate} disabled={pending !== null}>
-              {pending === "create" ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Link2 className="size-4" aria-hidden="true" />}
-              {pending === "create" ? t("share.creating") : t("share.create")}
-            </Button>
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+          <p className="text-xs text-pretty text-muted-foreground">{t("share.linkHint")}</p>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3 rounded-xl border border-dashed bg-muted/30 p-4 text-sm text-muted-foreground">
+          <Link2Off className="size-5 shrink-0" aria-hidden="true" />
+          <p>{loadError ? t("share.loadFailed") : t("share.noLink")}</p>
+        </div>
+      )}
+      <DialogError>{error}</DialogError>
+    </ResponsiveDialog>
   )
 }

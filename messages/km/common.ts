@@ -30,7 +30,7 @@ export const common: Record<keyof typeof en, string> = {
   // Navigation
   "nav.main": "មេ",
   "nav.home": "ទំព័រដើម",
-  "nav.mcqs": "MCQs",
+  "nav.mcqs": "ផ្ទាំងដើម",
   "nav.about": "អំពីយើង",
   "nav.progress": "វឌ្ឍនភាព",
   "nav.review": "រំលឹកមេរៀន",

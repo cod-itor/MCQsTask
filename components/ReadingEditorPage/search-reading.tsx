@@ -42,7 +42,7 @@ function SearchToggle({
       aria-pressed={pressed}
       onClick={onClick}
       className={cn(
-        "inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:h-7",
+        "inline-flex h-11 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:h-8 lg:text-xs",
         pressed
           ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-300"
           : "bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground"
@@ -108,14 +108,14 @@ export function SearchReading({
           placeholder={t("readingEditor.searchPlaceholder")}
           value={searchQuery}
           onChange={(e) => handleSearch(e.target.value, searchInContent, searchInQuestions)}
-          className="h-11 pr-11 pl-10 text-base md:h-9 md:text-sm"
+          className="h-11 pr-11 pl-10 text-base lg:h-9 md:text-sm"
         />
         {searchQuery && (
           <button
             type="button"
             onClick={handleClear}
             aria-label={t("readingEditor.clearSearch")}
-            className="absolute top-1/2 right-0 flex size-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-9"
+            className="absolute top-1/2 right-0 flex size-11 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 lg:size-9"
           >
             <X className="size-4" aria-hidden="true" />
           </button>

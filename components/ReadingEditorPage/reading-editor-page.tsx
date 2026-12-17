@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { BookOpen, FileJson, FolderOpen, Plus, Sparkles, Upload } from "lucide-react";
 import { useSubjects } from "@/lib/subject-context";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import {
   LeaveEditorDialog,
   useEditorShortcuts,
   type EditorView,
+  useImportFromUrl,
 } from "@/components/editor/editor-shell";
 import { useEditorSelection } from "@/components/editor/editor-split";
 import { ImportSheet } from "@/components/editor/import-sheet";
@@ -84,10 +85,12 @@ export function ReadingEditorPage({ darkMode, onBack }: ReadingEditorPageProps) 
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
   const currentSet = getReadingSet(activeSubjectId, activeReadingSetId);
   const contentLoaded = !currentSet || isSetContentLoaded(currentSet);
-  const hasUnsavedChanges = !areListsEqual(passages, lastValidPassages);
+  // Cheap: unchanged items share references, so only edited ones are compared.
+  const hasUnsavedChanges = useMemo(() => !areListsEqual(passages, lastValidPassages), [passages, lastValidPassages]);
 
   // Warn before a refresh or tab close loses unsaved edits.
   useUnsavedChangesWarning(hasUnsavedChanges);
+  useImportFromUrl(Boolean(activeSubjectId && activeReadingSetId && currentSet) && contentLoaded, () => setImportOpen(true));
 
   useEffect(() => {
     if (activeSubjectId && activeReadingSetId) {
@@ -152,16 +155,15 @@ export function ReadingEditorPage({ darkMode, onBack }: ReadingEditorPageProps) 
       const defaultName = newSetName?.trim() || t("readingEditor.newSetName");
       const sizeError = getPayloadSizeError(pendingImportPassages, undefined, t);
       if (sizeError) {
-        toast.error(sizeError);
+        // Shown in the import dialog, which stays open.
         throw new Error(sizeError);
       }
       let newId: string;
       try {
         newId = await createReadingSet(activeSubjectId, defaultName, pendingImportPassages);
       } catch (error) {
-        toast.error(saveErrorMessage(error, t("readingEditor.createFailed", { name: truncateName(defaultName) })));
-        // Keep the choices open so the user can retry.
-        throw error;
+        // Shown in the import dialog, which stays open so the user can retry.
+        throw new Error(saveErrorMessage(error, t("readingEditor.createFailed", { name: truncateName(defaultName) })));
       }
 
       setActiveReadingSet(newId);
@@ -321,7 +323,7 @@ export function ReadingEditorPage({ darkMode, onBack }: ReadingEditorPageProps) 
           body={t("readingEditor.noFileBody")}
         >
           {onBack && (
-            <Button variant="outline" onClick={handleBack} className="mt-6 h-11 md:h-9">
+            <Button variant="outline" onClick={handleBack} className="mt-6 h-11 lg:h-9">
               {t("readingEditor.backToDashboard")}
             </Button>
           )}
@@ -334,15 +336,15 @@ export function ReadingEditorPage({ darkMode, onBack }: ReadingEditorPageProps) 
           body={t("readingEditor.emptyBody")}
         >
           <div className="mt-6 grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-center">
-            <Button onClick={handleAdd} className={`h-11 md:h-9 ${ACCENT.emerald.button}`}>
+            <Button onClick={handleAdd} className={`h-11 lg:h-9 ${ACCENT.emerald.button}`}>
               <Plus aria-hidden="true" />
               {t("readingEditor.addPassage")}
             </Button>
-            <Button variant="outline" onClick={() => setImportOpen(true)} className="h-11 md:h-9">
+            <Button variant="outline" onClick={() => setImportOpen(true)} className="h-11 lg:h-9">
               <Upload aria-hidden="true" />
               {t("readingEditor.importJsonFile")}
             </Button>
-            <Button variant="outline" onClick={handleLoadExample} className="h-11 md:h-9">
+            <Button variant="outline" onClick={handleLoadExample} className="h-11 lg:h-9">
               <Sparkles aria-hidden="true" />
               {t("readingEditor.loadExample")}
             </Button>

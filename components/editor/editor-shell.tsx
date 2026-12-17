@@ -83,6 +83,27 @@ export function useEditorShortcuts({ onSave, onAdd }: { onSave?: () => void; onA
   }, []);
 }
 
+/**
+ * Opens the import panel when the page was opened with ?import=1 (the Import button
+ * creates a file and sends you here) or ?import=ai / ?import=paste (Create with AI),
+ * then drops the flag from the URL. `openImport` gets which one was asked for.
+ */
+export function useImportFromUrl(ready: boolean, openImport: (flow: "file" | "ai" | "paste") => void) {
+  useEffect(() => {
+    // Wait for the file (the page can mount once before the saved selection is restored).
+    if (!ready) return;
+    const params = new URLSearchParams(window.location.search);
+    const flag = params.get("import");
+    if (flag !== "1" && flag !== "ai" && flag !== "paste") return;
+    params.delete("import");
+    const rest = params.toString();
+    window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : ""));
+    openImport(flag === "1" ? "file" : flag);
+    // Once the file is there.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
+}
+
 /** Hides the site navbar while an editor is open (the editor is a full-screen view). */
 function useFullScreenEditor() {
   useEffect(() => {
@@ -152,13 +173,14 @@ export function EditorShell({
 
   return (
     <div className={cn("fixed inset-0 z-40 flex flex-col bg-background text-foreground", className)}>
-      <header className="shrink-0 border-b bg-background">
+      {/* data-toast-anchor: toasts appear below this bar, never over Save. */}
+      <header data-toast-anchor className="shrink-0 border-b bg-background">
         <div className="mx-auto flex w-full max-w-[1600px] items-center gap-2 px-2 py-2 sm:px-4 md:gap-3 md:px-6">
           {onBack && (
             <Button
               variant="ghost"
               onClick={onBack}
-              className="size-11 shrink-0 px-0 sm:w-auto sm:px-3 md:h-9"
+              className="size-11 shrink-0 px-0 sm:w-auto sm:px-3 lg:h-9"
               aria-label={t("common.back")}
             >
               <ArrowLeft aria-hidden="true" />
@@ -200,11 +222,11 @@ export function EditorShell({
             </p>
           </div>
 
-          {/* Save state: a dot on phones, a label from sm. */}
+          {/* Save state: a label from sm. Phones: read out only; the Save button shows a dot. */}
           <p
             aria-live="polite"
             className={cn(
-              "flex shrink-0 items-center gap-1.5 text-xs font-medium",
+              "sr-only shrink-0 items-center gap-1.5 text-xs font-medium sm:not-sr-only sm:flex",
               hasUnsavedChanges ? "text-warning" : "text-muted-foreground"
             )}
           >
@@ -215,7 +237,7 @@ export function EditorShell({
             ) : (
               <Check className="size-3.5" aria-hidden="true" />
             )}
-            <span className="sr-only sm:not-sr-only">
+            <span>
               {isSaving ? t("common.saving") : hasUnsavedChanges ? t("editorUi.unsaved") : t("editorUi.allSaved")}
             </span>
           </p>
@@ -254,10 +276,16 @@ export function EditorShell({
             pending={isSaving}
             pendingText={t("common.saving")}
             title={t("editorUi.saveShortcut", { keys: `${mod}+S` })}
-            className={cn("h-11 shrink-0 px-4 md:h-9", a.button)}
+            className={cn("relative h-11 shrink-0 px-4 lg:h-9", a.button)}
           >
             <Save aria-hidden="true" />
             {t("common.save")}
+            {hasUnsavedChanges && !isSaving ? (
+              <span
+                aria-hidden="true"
+                className="absolute -top-1 -right-1 size-3 rounded-full border-2 border-background bg-warning sm:hidden"
+              />
+            ) : null}
           </Button>
           {menu}
         </div>
@@ -303,10 +331,10 @@ export function LeaveEditorDialog({
           <AlertDialogDescription>{body}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel className="h-11 md:h-9">{stayLabel}</AlertDialogCancel>
+          <AlertDialogCancel className="h-11 lg:h-9">{stayLabel}</AlertDialogCancel>
           <AlertDialogAction
             onClick={onConfirm}
-            className="h-11 bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 md:h-9 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40"
+            className="h-11 bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 lg:h-9 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40"
           >
             {leaveLabel}
           </AlertDialogAction>

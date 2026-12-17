@@ -29,7 +29,7 @@ export const common = {
   // Navigation
   "nav.main": "Main",
   "nav.home": "Home",
-  "nav.mcqs": "MCQs",
+  "nav.mcqs": "Dashboard",
   "nav.about": "About",
   "nav.progress": "Progress",
   "nav.review": "Review",

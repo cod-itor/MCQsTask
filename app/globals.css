@@ -284,3 +284,12 @@ html:lang(km) :is(.uppercase) {
 html:lang(km) body {
   overflow-wrap: break-word;
 }
+
+/* Touch screens: the editors' bottom bar steps aside while a field is being typed in,
+   so it never sits over the field just above the on-screen keyboard. */
+@media (max-width: 1023px) and (pointer: coarse) {
+  body:has(:is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="button"]), textarea, [contenteditable="true"]):focus)
+    .editor-bottom-bar {
+    display: none;
+  }
+}

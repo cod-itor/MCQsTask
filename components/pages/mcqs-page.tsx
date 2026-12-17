@@ -1,7 +1,7 @@
 "use client";
 
-import { ReviewDueBanner } from "@/components/review/review-due-banner";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { setEditorReturn } from "@/lib/editor-return";
 import { useRouter } from "next/navigation";
 import { useSubjects } from "@/lib/subject-context";
 import type React from "react";
@@ -18,7 +18,12 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SelectSetModal } from "@/components/select-set-modal";
-import { ContentLibrary, type LibraryAction } from "@/components/sets/content-library";
+import { NewFileDialog } from "@/components/sets/set-dialogs";
+import { editorUrlFor } from "@/components/sets/file-library";
+import { ShortcutsButton, ShortcutsDialog } from "@/components/shortcuts-dialog";
+import { recordRecentFile } from "@/lib/recent-files";
+import { useShortcuts } from "@/lib/use-shortcuts";
+import { ContinueCard, FirstFilePrompt, HomeHeader, RecentFiles, useDashboardFiles, useOpenFile } from "./dashboard-home";
 import { getSetCount } from "@/lib/set-meta";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
@@ -39,6 +44,8 @@ interface ModeCard {
   button: string;
   /** Plural message for the count badge, called with { count }. */
   countLabel: MessageKey;
+  /** Soft colour wash at the top of the card. */
+  wash: string;
 }
 
 const MODE_CARDS: ModeCard[] = [
@@ -53,6 +60,7 @@ const MODE_CARDS: ModeCard[] = [
     accent: "bg-blue-500/10 text-blue-600 dark:text-blue-400",
     button: "bg-blue-600 hover:bg-blue-700 text-white",
     countLabel: "mcqsPage.countQuestions",
+    wash: "from-blue-500/10 to-transparent to-60% dark:from-blue-500/15",
   },
   {
     key: "exam",
@@ -65,6 +73,7 @@ const MODE_CARDS: ModeCard[] = [
     accent: "bg-amber-500/10 text-amber-600 dark:text-amber-400",
     button: "bg-amber-600 hover:bg-amber-700 text-white",
     countLabel: "mcqsPage.countQuestions",
+    wash: "from-amber-500/10 to-transparent to-60% dark:from-amber-500/15",
   },
   {
     key: "reading",
@@ -77,6 +86,7 @@ const MODE_CARDS: ModeCard[] = [
     accent: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
     button: "bg-emerald-600 hover:bg-emerald-700 text-white",
     countLabel: "mcqsPage.countPassages",
+    wash: "from-emerald-500/10 to-transparent to-60% dark:from-emerald-500/15",
   },
   {
     key: "listening",
@@ -89,6 +99,7 @@ const MODE_CARDS: ModeCard[] = [
     accent: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
     button: "bg-violet-600 hover:bg-violet-700 text-white",
     countLabel: "mcqsPage.countWords",
+    wash: "from-violet-500/10 to-transparent to-60% dark:from-violet-500/15",
   },
 ];
 
@@ -133,9 +144,29 @@ export default function MCQsPage({
     };
   }, [activeSubjectId, mcqSets, readingSets, listeningSets]);
 
+  // Editors opened from here go back here.
+  useEffect(() => setEditorReturn(null), []);
+
   const [modalOpen, setModalOpen] = useState(false);
   const [modalCategory, setModalCategory] = useState<"mcq" | "reading" | "Audio Flashcard">("mcq");
   const [modalAction, setModalAction] = useState<"practice" | "exam" | "edit">("practice");
+  const [newFile, setNewFile] = useState<"create" | "import" | "ai" | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const files = useDashboardFiles();
+  const openFile = useOpenFile();
+  const [continueFile, ...recentFiles] = files;
+
+  // Desktop shortcuts: N new file, I import, F My files, ? this list.
+  useShortcuts(
+    activeSubjectId
+      ? {
+          n: () => setNewFile("create"),
+          i: () => setNewFile("import"),
+          f: () => router.push("/library"),
+          "?": () => setShowShortcuts(true),
+        }
+      : {}
+  );
 
   // Routes each choice can lead to (empty files always open the editor).
   const routesFor = (category: "mcq" | "reading" | "Audio Flashcard", action: "practice" | "exam" | "edit") => {
@@ -158,7 +189,10 @@ export default function MCQsPage({
     prefetchFor(category, action);
   };
 
-  const handleModalSelect = (isEmpty?: boolean) => {
+  const handleModalSelect = (isEmpty?: boolean, setId?: string) => {
+    if (setId && activeSubjectId) {
+      recordRecentFile({ subjectId: activeSubjectId, category: modalCategory, setId, action: isEmpty ? "edit" : modalAction });
+    }
     if (isEmpty) {
       // Only explain the detour when the user wanted to practice, not when editing.
       if (modalAction !== "edit") {
@@ -184,26 +218,12 @@ export default function MCQsPage({
     }
   };
 
-  // The library has already made the chosen file active.
-  const handleLibraryOpen = (category: Category, action: LibraryAction) => {
-    if (action === "edit") {
-      if (category === "mcq") onInputMcqs();
-      else if (category === "reading") onInputReading();
-      else onInputListening();
-    } else if (action === "exam") {
-      onStartExam();
-    } else if (category === "mcq") onStartPractice();
-    else if (category === "reading") onStartReadingPractice();
-    else onStartListeningPractice();
-  };
-
   const countFor = (category: Category) =>
     category === "mcq" ? mcqCount : category === "reading" ? readingCount : listeningCount;
 
   return (
     <div className="min-h-screen pt-24 md:pt-20">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 md:py-10">
-        {subjects.length > 0 && <ReviewDueBanner />}
         {subjects.length === 0 ? (
           <EmptyPanel
             icon={FolderPlus}
@@ -232,35 +252,32 @@ export default function MCQsPage({
           />
         ) : (
           <>
-            {/* Subject header */}
-            <div className="mb-8 flex animate-in flex-col gap-4 fade-in duration-300 sm:flex-row sm:items-end sm:justify-between motion-reduce:animate-none">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-muted-foreground">{t("mcqsPage.subjectLabel")}</p>
-                <h1 className="mt-1 text-[clamp(1.75rem,2vw+1rem,2.5rem)] leading-tight font-bold tracking-tight break-words">
-                  {currentSubject?.name}
-                </h1>
-                <ul className="mt-3 flex flex-wrap gap-2 text-sm" aria-label={t("mcqsPage.contentsLabel")}>
-                  <li className="rounded-full bg-blue-500/10 px-3 py-1 font-medium text-blue-700 dark:text-blue-300">
-                    {t("mcqsPage.countMcqs", { count: mcqCount })}
-                  </li>
-                  <li className="rounded-full bg-emerald-500/10 px-3 py-1 font-medium text-emerald-700 dark:text-emerald-300">
-                    {t("mcqsPage.countPassages", { count: readingCount })}
-                  </li>
-                  <li className="rounded-full bg-violet-500/10 px-3 py-1 font-medium text-violet-700 dark:text-violet-300">
-                    {t("mcqsPage.countWords", { count: listeningCount })}
-                  </li>
-                </ul>
-              </div>
-              {onOpenMobileSidebar ? (
-                <Button variant="outline" className="h-11 self-start rounded-full md:hidden" onClick={onOpenMobileSidebar}>
-                  <FolderOpen aria-hidden="true" />
-                  {t("mcqsPage.switchSubject")}
-                </Button>
-              ) : null}
-            </div>
+            <HomeHeader
+              subjectName={currentSubject?.name ?? ""}
+              counts={{ mcq: mcqCount, reading: readingCount, listening: listeningCount }}
+              onSwitchSubject={onOpenMobileSidebar}
+              onNewFile={() => setNewFile("create")}
+              onImport={() => setNewFile("import")}
+              onCreateWithAi={() => setNewFile("ai")}
+              shortcutsButton={<ShortcutsButton onClick={() => setShowShortcuts(true)} />}
+            />
+
+            {continueFile ? (
+              <ContinueCard
+                file={continueFile}
+                onOpen={(action) => openFile(continueFile.category, continueFile.set.id, action)}
+              />
+            ) : (
+              <FirstFilePrompt
+                subjectName={currentSubject?.name ?? ""}
+                onNewFile={() => setNewFile("create")}
+                onImport={() => setNewFile("import")}
+                onCreateWithAi={() => setNewFile("ai")}
+              />
+            )}
 
             {/* Practice modes */}
-            <h2 className="mb-4 text-lg font-semibold">{t("mcqsPage.practiceHeading")}</h2>
+            <h2 className="mb-4 text-lg font-semibold">{t("home.practiceHeading")}</h2>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               {MODE_CARDS.map((card, i) => {
                 const count = countFor(card.category);
@@ -268,14 +285,17 @@ export default function MCQsPage({
                 return (
                   <article
                     key={card.key}
-                    className="group relative flex animate-in flex-col rounded-2xl border bg-card p-5 fade-in slide-in-from-bottom-2 duration-300 fill-mode-both transition-transform hover:-translate-y-0.5 motion-reduce:animate-none motion-reduce:transition-none"
+                    className={cn(
+                      "group relative flex animate-in flex-col overflow-hidden rounded-3xl border bg-card bg-gradient-to-b p-5 fade-in slide-in-from-bottom-2 duration-300 fill-mode-both transition-[transform,box-shadow] hover:-translate-y-1 hover:shadow-lg has-[button:active]:scale-[0.99] motion-reduce:animate-none motion-reduce:transition-none motion-reduce:hover:translate-y-0",
+                      card.wash
+                    )}
                     style={{ animationDelay: `${i * 60}ms` }}
                   >
                     <div className="mb-4 flex items-start justify-between gap-3">
-                      <span className={cn("flex size-11 items-center justify-center rounded-xl", card.accent)}>
-                        <card.icon className="size-5" aria-hidden="true" />
+                      <span className={cn("flex size-12 items-center justify-center rounded-2xl transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6 motion-reduce:transition-none", card.accent)}>
+                        <card.icon className="size-6" aria-hidden="true" />
                       </span>
-                      <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                      <span className="rounded-full bg-background/80 px-2.5 py-1 text-xs font-medium text-muted-foreground tabular-nums shadow-xs">
                         {t(card.countLabel, { count })}
                       </span>
                     </div>
@@ -320,7 +340,31 @@ export default function MCQsPage({
               })}
             </div>
 
-            <ContentLibrary onOpen={handleLibraryOpen} onPrefetch={(category) => prefetchFor(category, "practice")} />
+            <RecentFiles
+              files={recentFiles.slice(0, 4)}
+              onOpen={(file) => openFile(file.category, file.set.id, file.action)}
+            />
+
+            <NewFileDialog
+              open={newFile !== null}
+              onOpenChange={(isOpen) => !isOpen && setNewFile(null)}
+              category="mcq"
+              purpose={newFile ?? "create"}
+              onCreated={(category, setId) => {
+                recordRecentFile({ subjectId: activeSubjectId, category, setId, action: "edit" });
+                router.push(editorUrlFor(category, newFile ?? "create"));
+              }}
+            />
+            <ShortcutsDialog
+              open={showShortcuts}
+              onOpenChange={setShowShortcuts}
+              shortcuts={[
+                { keys: "N", label: t("home.shortcutNew") },
+                { keys: "I", label: t("home.shortcutImport") },
+                { keys: "F", label: t("home.shortcutFiles") },
+                { keys: "?", label: t("home.shortcutHelp") },
+              ]}
+            />
 
             <SelectSetModal
               open={modalOpen}
