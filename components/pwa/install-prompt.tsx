@@ -18,8 +18,25 @@ interface BeforeInstallPromptEvent extends Event {
 const DISMISSED_KEY = "fastimq:install-dismissed"
 /** Wait a little before suggesting an install, so it never greets a first-time visitor. */
 const SHOW_DELAY_MS = 20_000
-/** Pages where a prompt would get in the way. */
-const HIDDEN_ON = ["/mcqs/exam", "/login", "/register", "/verify-email", "/offline"]
+/** Pages where a prompt would get in the way: sign-in, the editors, every study screen, offline. */
+const HIDDEN_ON = [
+  "/login",
+  "/register",
+  "/verify-email",
+  "/forgot-password",
+  "/reset-password",
+  "/offline",
+  "/mcqs/input",
+  "/mcqs/reading-input",
+  "/mcqs/listening-input",
+  "/mcqs/practice",
+  "/mcqs/reading-practice",
+  "/mcqs/listening-practice",
+  "/mcqs/exam",
+  "/mcqs/results",
+]
+/** Bars pinned to the bottom of the screen that the banner must sit above. */
+const BOTTOM_BARS = ".sticky.bottom-0, .fixed.bottom-0, .editor-bottom-bar, [data-bottom-bar]"
 
 function isStandalone() {
   return (
@@ -42,9 +59,27 @@ function wasDismissed() {
   }
 }
 
+/** True while any dialog, sheet or bottom sheet is open. */
+const overlayOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"], [data-slot="sheet-content"]') !== null
+
+/** How far up the banner must sit to clear the bars pinned to the bottom (px). */
+function bottomBarsHeight() {
+  let height = 0
+  const vh = window.innerHeight
+  document.querySelectorAll<HTMLElement>(BOTTOM_BARS).forEach((el) => {
+    if (el.closest("[data-install-prompt]")) return
+    const r = el.getBoundingClientRect()
+    if (r.height === 0 || r.height > vh * 0.4 || r.bottom < vh - 1 || r.top >= vh) return
+    height = Math.max(height, vh - r.top)
+  })
+  return Math.round(height)
+}
+
 /**
- * A subtle "Install app" card. Chromium: uses the browser's install prompt.
+ * A small "Install app" banner. Chromium: uses the browser's install prompt.
  * iOS Safari (no install API): shows the "Add to Home Screen" steps.
+ * Never covers controls: hidden on the editors, study screens and while a dialog or
+ * sheet is open; elsewhere it sits above any bottom bar and the safe area.
  * Dismissing it hides it for good on this browser.
  */
 export function InstallPrompt() {
@@ -56,6 +91,8 @@ export function InstallPrompt() {
   const [ready, setReady] = useState(false)
   const [hidden, setHidden] = useState(true)
   const [showIosSteps, setShowIosSteps] = useState(false)
+  const [covered, setCovered] = useState(false)
+  const [lift, setLift] = useState(0)
 
   useEffect(() => {
     if (isStandalone() || wasDismissed()) return
@@ -80,6 +117,30 @@ export function InstallPrompt() {
     }
   }, [])
 
+  // Watch for dialogs and sheets opening, and for bottom bars to sit above.
+  useEffect(() => {
+    if (hidden || !ready) return
+    let frame = 0
+    const measure = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        setCovered(overlayOpen())
+        setLift(bottomBarsHeight())
+      })
+    }
+    measure()
+    const observer = new MutationObserver(measure)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-state"] })
+    window.addEventListener("resize", measure)
+    window.addEventListener("scroll", measure, { passive: true, capture: true })
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      window.removeEventListener("resize", measure)
+      window.removeEventListener("scroll", measure, { capture: true })
+    }
+  }, [hidden, ready, pathname])
+
   const dismiss = () => {
     setHidden(true)
     try {
@@ -99,61 +160,51 @@ export function InstallPrompt() {
   }
 
   const blockedHere = HIDDEN_ON.some((p) => pathname === p || pathname.startsWith(`${p}/`))
-  if (hidden || !ready || offline || blockedHere || (!deferred && !ios)) return null
+  if (hidden || !ready || offline || blockedHere || covered || (!deferred && !ios)) return null
 
   return (
     <aside
+      data-install-prompt
       aria-label={t("pwa.installTitle")}
-      className="fixed inset-x-4 bottom-4 z-[55] mx-auto max-w-sm animate-in slide-in-from-bottom-2 fade-in rounded-2xl border bg-card p-4 text-card-foreground shadow-xl duration-300 motion-reduce:animate-none sm:right-4 sm:left-auto sm:mx-0 print:hidden"
+      style={{ bottom: `calc(${lift}px + max(0.75rem, env(safe-area-inset-bottom)))` }}
+      className="fixed inset-x-3 z-[55] mx-auto max-w-sm animate-in slide-in-from-bottom-2 fade-in rounded-xl border bg-card px-3 py-2 text-card-foreground shadow-lg duration-300 motion-reduce:animate-none sm:right-4 sm:left-auto sm:mx-0 print:hidden"
     >
-      <button
-        type="button"
-        onClick={dismiss}
-        aria-label={t("common.dismiss")}
-        className="absolute top-2 right-2 inline-flex size-9 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-      >
-        <X className="size-4" aria-hidden="true" />
-      </button>
-      <div className="flex gap-3 pr-8">
-        <LogoMark className="size-10" />
-        <div className="min-w-0 space-y-1">
-          <p className="font-semibold">{ios ? t("pwa.iosTitle") : t("pwa.installTitle")}</p>
-          <p className="text-sm text-pretty text-muted-foreground">{t("pwa.installBody")}</p>
-        </div>
-      </div>
-
-      {ios ? (
-        showIosSteps ? (
-          <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm">
-            <li>
-              {rich(t("pwa.iosStep1"), {
-                icon: <Share className="inline size-4 align-text-bottom" aria-label={t("pwa.share")} />,
-              })}
-            </li>
-            <li>{t("pwa.iosStep2")}</li>
-            <li>{t("pwa.iosStep3")}</li>
-          </ol>
-        ) : (
-          <div className="mt-3 flex gap-2">
-            <Button size="sm" className="h-10 flex-1" onClick={() => setShowIosSteps(true)}>
+      <div className="flex items-center gap-2.5">
+        <LogoMark className="size-7 shrink-0" />
+        <p className="min-w-0 flex-1 truncate text-sm font-semibold">{ios ? t("pwa.iosTitle") : t("pwa.installTitle")}</p>
+        {ios ? (
+          showIosSteps ? null : (
+            <Button size="sm" className="h-9 shrink-0" onClick={() => setShowIosSteps(true)}>
               {t("pwa.howToInstall")}
             </Button>
-            <Button size="sm" variant="ghost" className="h-10" onClick={dismiss}>
-              {t("pwa.notNow")}
-            </Button>
-          </div>
-        )
-      ) : (
-        <div className="mt-3 flex gap-2">
-          <Button size="sm" className="h-10 flex-1" onClick={install}>
+          )
+        ) : (
+          <Button size="sm" className="h-9 shrink-0" onClick={install}>
             <Download aria-hidden="true" />
             {t("pwa.install")}
           </Button>
-          <Button size="sm" variant="ghost" className="h-10" onClick={dismiss}>
-            {t("pwa.notNow")}
-          </Button>
-        </div>
-      )}
+        )}
+        <button
+          type="button"
+          onClick={dismiss}
+          aria-label={t("common.dismiss")}
+          title={t("pwa.notNow")}
+          className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          <X className="size-4" aria-hidden="true" />
+        </button>
+      </div>
+      {ios && showIosSteps ? (
+        <ol className="mt-2 mb-1 list-decimal space-y-1 pl-9 text-sm">
+          <li>
+            {rich(t("pwa.iosStep1"), {
+              icon: <Share className="inline size-4 align-text-bottom" aria-label={t("pwa.share")} />,
+            })}
+          </li>
+          <li>{t("pwa.iosStep2")}</li>
+          <li>{t("pwa.iosStep3")}</li>
+        </ol>
+      ) : null}
     </aside>
   )
 }
