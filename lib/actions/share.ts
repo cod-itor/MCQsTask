@@ -1,7 +1,7 @@
 'use server'
 
 import prisma from '@/lib/prisma'
-import { getCurrentUser } from '@/lib/supabase/get-user'
+import { getSessionUser } from '@/lib/supabase/get-user'
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
@@ -20,17 +20,12 @@ import {
 
 const idSchema = z.string().trim().min(1).max(100)
 
+// The user is verified locally from the session token (no Supabase Auth call); the
+// queries check ownership in the database. See docs/PERFORMANCE.md ("Auth checks").
 async function requireUser() {
-  const user = await getCurrentUser()
+  const user = await getSessionUser()
   if (!user) redirect('/login?reason=session_expired')
   return user
-}
-
-async function ownedSet(userId: string, setId: string) {
-  return prisma.practiceSet.findFirst({
-    where: { id: setId, subject: { userId } },
-    select: { id: true },
-  })
 }
 
 export interface ShareLinkInfo {
@@ -42,7 +37,7 @@ export interface ShareLinkInfo {
 export async function getShareLink(practiceSetId: string): Promise<ShareLinkInfo | null> {
   const user = await requireUser()
   const setId = idSchema.parse(practiceSetId)
-  if (!(await ownedSet(user.id, setId))) throw new Error('Unauthorized')
+  // Only the user's own links match (ownerId), so no separate ownership query.
   const link = await prisma.shareLink.findFirst({
     where: { practiceSetId: setId, ownerId: user.id, enabled: true },
     orderBy: { createdAt: 'desc' },
@@ -58,13 +53,20 @@ export async function getShareLink(practiceSetId: string): Promise<ShareLinkInfo
 export async function createShareLink(practiceSetId: string): Promise<ShareLinkInfo> {
   const user = await requireUser()
   const setId = idSchema.parse(practiceSetId)
-  if (!(await ownedSet(user.id, setId))) throw new Error('Unauthorized')
 
-  const existing = await prisma.shareLink.findFirst({
-    where: { practiceSetId: setId, ownerId: user.id, enabled: true },
-    select: { slug: true, enabled: true },
-  })
-  if (existing) return existing
+  // One query: the set must be the user's own, and may already have an active link.
+  const [owned] = await prisma.$queryRaw<{ slug: string | null }[]>`
+    SELECT (
+      SELECT l.slug FROM "ShareLink" l
+      WHERE l."practiceSetId" = p.id AND l."ownerId" = ${user.id} AND l.enabled
+      ORDER BY l."createdAt" DESC LIMIT 1
+    ) AS slug
+    FROM "PracticeSet" p
+    JOIN "Subject" s ON s.id = p."subjectId"
+    WHERE p.id = ${setId} AND s."userId" = ${user.id}
+  `
+  if (!owned) throw new Error('Unauthorized')
+  if (owned.slug) return { slug: owned.slug, enabled: true }
 
   return prisma.shareLink.create({
     data: { slug: generateSlug(), practiceSetId: setId, ownerId: user.id },
@@ -76,7 +78,7 @@ export async function createShareLink(practiceSetId: string): Promise<ShareLinkI
 export async function disableShareLink(practiceSetId: string): Promise<{ ok: true }> {
   const user = await requireUser()
   const setId = idSchema.parse(practiceSetId)
-  if (!(await ownedSet(user.id, setId))) throw new Error('Unauthorized')
+  // Only the user's own links match (ownerId), so no separate ownership query.
   await prisma.shareLink.updateMany({
     where: { practiceSetId: setId, ownerId: user.id, enabled: true },
     data: { enabled: false },
@@ -140,7 +142,7 @@ async function copyForeignImages(userId: string, content: unknown[]): Promise<un
 
 /** Copies a shared set into one of the signed-in user's subjects. */
 export async function importSharedSet(slug: string, subjectId: string) {
-  const user = await getCurrentUser()
+  const user = await getSessionUser()
   if (!user) return { ok: false as const, error: 'signin' as const }
   const parsed = importSchema.safeParse({ slug, subjectId })
   if (!parsed.success || !isValidSlug(parsed.data.slug)) return { ok: false as const, error: 'unavailable' as const }

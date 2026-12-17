@@ -60,10 +60,70 @@ time.
   be "ECC (P-256)" or "RSA". If it still says "Legacy HS256 (Shared Secret)", migrate to
   signing keys, following Supabase's "JWT signing keys" guide. Running both during the
   rotation is supported and logs nobody out.
-- Changes (saves, deletes, imports) still call `getUser()`, which asks Supabase Auth.
-  A revoked session can't change data even while its token hasn't expired yet.
 
-## 3. What the app does
+### Auth checks: which call where
+
+| Work | Check | Network call to Supabase Auth? |
+| --- | --- | --- |
+| Proxy (every page and action request) | `getClaims()` | No (ES256 key, cached) |
+| Rendering pages, reading data | `getSessionUser()` (`getClaims()`) | No |
+| Saves, renames, deletes, share links, progress, review answers, imports | `getSessionUser()` (`getClaims()`) | No |
+| Changing the password or email, deleting the account | `getCurrentUser()` (`getUser()`) | Yes |
+
+Checking the token's ES256 signature on the server is Supabase's recommended way to
+authenticate requests. The one trade-off: a token stays valid until it expires (the
+project's JWT expiry, one hour by default) even if the session was revoked a moment
+ago, for example by signing out on another device. During that window the old token
+can still change that user's own data. It can never touch another user's data: every
+query checks ownership in the database (`userId` on the subject, `ownerId` on share
+links). Signing out on the same device removes the cookies at once. A shorter access
+token expiry (in Supabase's JWT settings) shortens the window, at the cost of more
+frequent token refreshes.
+
+The session cookie is refreshed only when the token is within 90 seconds of expiring
+(the Supabase client's own rule). Otherwise the proxy does no network work at all.
+
+## 3. Database connection string (owner action)
+
+How Prisma connects decides how many round trips **every query** costs. Measured
+locally with 150 ms added per round trip:
+
+| `DATABASE_URL` | Round trips per query | One simple save |
+| --- | --- | --- |
+| Transaction pooler (port 6543) with `?pgbouncer=true` | **about 6** (`DEALLOCATE ALL`, `BEGIN`, the query in two steps, `COMMIT`) | about 1.1–1.5 s |
+| Session pooler (port 5432 on the pooler host), no `pgbouncer` flag | **1** (2 the first time a query runs on a connection) | about 0.5–0.7 s |
+
+With `pgbouncer=true`, Prisma can't reuse prepared statements, so it wraps every query
+in its own transaction. Recommended:
+
+- **Use the session pooler.** Supabase dashboard: **Connect** (top bar), then **ORMs,
+  Prisma**, or **Connection string, Session pooler**. Then in Vercel: **Settings,
+  Environment Variables**, set
+  `DATABASE_URL=postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?connection_limit=1`.
+  Redeploy.
+  - `connection_limit=1`: one connection per function instance. With Fluid compute
+    (below), one instance serves many requests, so the session pool (its size is shown
+    in Supabase under **Database, Settings, Connection pooling**) is plenty for this app.
+  - Keep `DIRECT_URL` as it is (the direct connection). Only `prisma migrate` uses it.
+- **If the transaction pooler (6543) must stay** (very many concurrent users), keep
+  `?pgbouncer=true&connection_limit=1`; that is the only safe setting there. The code
+  already keeps every save to as few statements as possible, which matters most in
+  this mode.
+
+Never commit these values: they live only in Vercel's environment variables.
+
+## 4. Vercel Fluid compute (owner action)
+
+Fluid compute lets one function instance handle many requests at once, and keeps
+instances warm longer. That means fewer cold starts, each of which costs a new database
+connection (TCP, TLS and login, several round trips) and the Prisma engine start-up.
+
+- Vercel: Project, **Settings, Functions, Fluid Compute**, turn it **on**, then
+  redeploy. It's the default for new projects; older ones may still have it off.
+- The Prisma client is created once per instance (`lib/prisma.ts`) and reused by every
+  request on it.
+
+## 5. What the app does
 
 - **Lazy set content.** `getSubjects()` returns subjects and set **metadata only**: id,
   title, type, item count (computed in Postgres) and `updatedAt`, all in one SQL round
@@ -73,8 +133,19 @@ time.
   - Choosing a file starts the load at once.
   - The practice, exam and editor routes show a skeleton until the content is there
     (`lib/active-set-gate.tsx`).
-- **Auth.** Locally verified claims for rendering and reads (`getSessionUser`). Changes
-  use `getCurrentUser`, which calls Supabase Auth. Both are `React.cache`d per request.
+- **Auth.** Locally verified claims for rendering, reads and ordinary changes
+  (`getSessionUser`). `getCurrentUser` (a Supabase Auth call) is kept only for
+  password, email and account changes. Both are `React.cache`d per request.
+- **One statement per save.** Creating, saving, renaming and deleting a file are each a
+  single SQL statement with the ownership check inside it. A save no longer sends the
+  content back unless the server changed it (for example by adding question ids), so
+  saving a listening set with images doesn't download it again. Clean-up that nothing
+  waits for runs after the response (`after()` from `next/server`): removing review
+  items of deleted questions, and adding wrong answers to Review.
+- **Proxy.** It runs on page and action requests only: static files (images, icons,
+  fonts, media, `robots.txt`, source maps, `sw.js`, the manifest) skip it entirely.
+  Prefetch requests are not skipped: a prefetched page is shown later without asking
+  the server again, so it must already include the sign-in redirects.
 - **User row.** The "ensure user" write only runs when the user's row is missing or its
   email changed. Whether it's needed is known from the same query, so it isn't an extra
   round trip.
@@ -103,3 +174,22 @@ added to every round trip to Auth and Postgres. The test account had 15 sets, ab
 | Client click: page request | about 200 ms | about 10–35 ms |
 | Opening a set the first time (one-off content load) | (already in the page) | 165–335 ms; 770 KB for the largest listening set |
 | Revisit within 30 s | new server request | none (router cache) |
+
+### Saves, renames and deletes
+
+Same setup, transaction pooler with `pgbouncer=true` (the slowest case). The figures are
+Supabase Auth calls / DB round trips the user waits for, before → after:
+
+| Action | Before | After |
+| --- | --- | --- |
+| Create, rename, favourite or delete a subject | 1 / 6 | 0 / 6 |
+| Create a file | 1 / 12 | 0 / 6 |
+| Save a file (MCQ) | 1 / 21 | 0 / 6 (review clean-up after the response) |
+| Rename a file | 1 / 16 | 0 / 6 |
+| Delete a file | 1 / 15 | 0 / 6 |
+| Load a file's content | 0 / 6 | 0 / 6 |
+| Share: check / create / turn off a link | 1 / 12, 1 / 19, 1 / 12 | 0 / 6, 0 / 12, 0 / 6 |
+| Record a finished practice (progress) | 1 / 27 | 0 / 6 (review items after the response) |
+
+With the session pooler (section 3), divide the DB column by about 6: every action
+above becomes one DB round trip.

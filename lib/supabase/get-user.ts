@@ -3,8 +3,9 @@ import { createClient } from './server'
 
 /**
  * The signed-in user for the current request, checked with Supabase Auth (a network
- * call). Use it for anything that changes data. Wrapped in React.cache: one Auth call
- * per request at most.
+ * call that also notices a session revoked a moment ago). Only for changes where that
+ * matters: password, email, deleting the account. Everything else uses
+ * getSessionUser(). Wrapped in React.cache: one Auth call per request at most.
  */
 export const getCurrentUser = cache(async () => {
   const supabase = await createClient()
@@ -20,13 +21,14 @@ export interface SessionUser {
 }
 
 /**
- * The signed-in user for read-only work (rendering pages, loading data).
+ * The signed-in user for rendering, reads and ordinary changes (saves, renames,
+ * deletes, share links, progress). Ownership is always checked by the queries.
  *
- * Uses getClaims(): with the project's asymmetric JWT signing keys the session token's
- * signature is checked locally against the cached public keys, so there's no network
- * call. With the legacy shared secret it falls back to a getUser() call by itself.
- * A token stays valid until it expires (up to an hour) even if the session was revoked
- * elsewhere, so changes keep using getCurrentUser().
+ * Uses getClaims(): with the project's asymmetric JWT signing keys (ES256) the session
+ * token's signature is checked locally against the cached public keys, so there's no
+ * network call. That is Supabase's recommended server-side check. With the legacy
+ * shared secret it falls back to a getUser() call by itself. A token stays valid until
+ * it expires (up to an hour) even if the session was revoked elsewhere.
  */
 export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   const supabase = await createClient()

@@ -4,5 +4,8 @@
  * or "not available" state instead of an error page.
  */
 export function isMissingTableError(error: unknown): boolean {
-  return !!error && typeof error === "object" && (error as { code?: unknown }).code === "P2021"
+  if (!error || typeof error !== "object") return false
+  const { code, meta } = error as { code?: unknown; meta?: { code?: unknown } }
+  // P2010: a raw query failed; Postgres 42P01 is "relation does not exist".
+  return code === "P2021" || (code === "P2010" && meta?.code === "42P01")
 }

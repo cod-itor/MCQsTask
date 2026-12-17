@@ -1,8 +1,9 @@
 'use server'
 
 import prisma from '@/lib/prisma'
-import { getCurrentUser, getSessionUser } from '@/lib/supabase/get-user'
+import { getSessionUser } from '@/lib/supabase/get-user'
 import { redirect } from 'next/navigation'
+import { after } from 'next/server'
 import { z } from 'zod'
 import { ensureQuestionIds } from '@/lib/question-ids'
 import { parseContent } from '@/lib/content-validation'
@@ -44,8 +45,13 @@ function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown, label: string): T
   return result.data
 }
 
+/**
+ * The signed-in user for a change. Verified locally from the session token (ES256
+ * signature, no Supabase Auth call); every query below still checks ownership in the
+ * database. See docs/PERFORMANCE.md ("Auth checks") for the trade-off.
+ */
 async function requireUser() {
-  const user = await getCurrentUser()
+  const user = await getSessionUser()
   // Session expired mid-action: send the user to sign in again with an explanation
   // (a thrown error would only reach the browser as a generic message).
   if (!user) redirect('/login?reason=session_expired')
@@ -260,6 +266,44 @@ export async function toggleFavoriteSubject(id: string, isFavorite: boolean) {
 }
 
 // ---- Practice sets -----------------------------------------------------
+// Each save is one database statement where possible: with Supabase's transaction
+// pooler every statement costs several round trips (see docs/PERFORMANCE.md).
+
+/** A set as the client needs it back after a write (content only when it changed). */
+interface SetRow {
+  id: string
+  subjectId: string
+  title: string
+  type: string
+  createdAt: Date
+  updatedAt: Date
+}
+
+/** Timestamp parameter stored like Prisma stores it (UTC, without time zone). */
+const utcNow = () => new Date().toISOString()
+
+/**
+ * The content to send back: only when the server changed it (new question ids or
+ * normalised fields). Otherwise the client keeps what it sent, so a large set (MBs of
+ * images) isn't downloaded again after every save.
+ */
+function contentIfChanged(saved: unknown, sent: unknown): unknown {
+  return JSON.stringify(saved) === JSON.stringify(sent) ? undefined : saved
+}
+
+/** Questions removed in an edit no longer need reviewing (after the response; best effort). */
+function removeStaleReviewItems(setId: string, type: string, content: unknown) {
+  if (type !== 'mcq' || !Array.isArray(content)) return
+  const ids = content
+    .map((q) => (q as { id?: unknown })?.id)
+    .filter((id): id is string => typeof id === 'string')
+  after(() =>
+    prisma.reviewItem
+      .deleteMany({ where: { practiceSetId: setId, questionId: { notIn: ids } } })
+      .then(() => undefined)
+      .catch((error) => console.error('Removing review items of deleted questions failed:', error))
+  )
+}
 
 export async function savePracticeSet(subjectId: string, title: string, type: string, content: unknown) {
   const user = await requireUser()
@@ -274,43 +318,36 @@ export async function savePracticeSet(subjectId: string, title: string, type: st
   // Every question gets a stable id (progress and review refer to it).
   const validContent = ensureQuestionIds(validType, parsed.data)
 
-  // Verify they own the subject
-  const subject = await prisma.subject.findUnique({
-    where: { id: validSubjectId, userId: user.id },
-    select: { id: true },
-  })
+  // One statement: inserted only into a subject this user owns.
+  const now = utcNow()
+  const [practiceSet] = await prisma.$queryRaw<SetRow[]>`
+    INSERT INTO "PracticeSet" (id, "subjectId", title, type, content, "createdAt", "updatedAt")
+    SELECT ${crypto.randomUUID()}, s.id, ${validTitle}, ${validType}, ${JSON.stringify(validContent)}::jsonb,
+           ${now}::timestamp(3), ${now}::timestamp(3)
+    FROM "Subject" s
+    WHERE s.id = ${validSubjectId} AND s."userId" = ${user.id}
+    RETURNING id, "subjectId", title, type, "createdAt", "updatedAt"
+  `
 
-  if (!subject) throw new Error('Subject not found or unauthorized')
+  if (!practiceSet) throw new Error('Subject not found or unauthorized')
 
-  const practiceSet = await prisma.practiceSet.create({
-    data: {
-      subjectId: validSubjectId,
-      title: validTitle,
-      type: validType,
-      content: validContent as any,
-    }
-  })
-
-  return { ...practiceSet, serverTime: Date.now() }
+  return { ...practiceSet, content: contentIfChanged(validContent, content), serverTime: Date.now() }
 }
 
 export async function deletePracticeSet(id: string) {
   const user = await requireUser()
   const validId = parseOrThrow(idSchema, id, 'file id')
 
-  // We need to verify ownership through the subject (without loading the content).
-  const practiceSet = await prisma.practiceSet.findUnique({
-    where: { id: validId },
-    select: { subject: { select: { userId: true } } },
-  })
+  // One statement: deleted only if this user owns the set's subject.
+  const deleted = await prisma.$executeRaw`
+    DELETE FROM "PracticeSet" p
+    USING "Subject" s
+    WHERE p.id = ${validId} AND s.id = p."subjectId" AND s."userId" = ${user.id}
+  `
 
-  if (!practiceSet || practiceSet.subject.userId !== user.id) {
+  if (deleted === 0) {
     throw new Error('Unauthorized')
   }
-
-  await prisma.practiceSet.delete({
-    where: { id: validId }
-  })
 
   // Images are kept (see deleteSubject).
 
@@ -320,57 +357,66 @@ export async function deletePracticeSet(id: string) {
 /**
  * Updates a practice set's title and, when given, its content.
  * Leave `content` undefined to only rename (avoids re-uploading large sets).
+ * `type` is the set's type as the client knows it: with it a save is a single
+ * statement (the database checks it); without it the type is read first.
  */
-export async function updatePracticeSet(id: string, title: string, content?: unknown) {
+export async function updatePracticeSet(id: string, title: string, content?: unknown, type?: string) {
   const user = await requireUser()
   const validId = parseOrThrow(idSchema, id, 'file id')
-
-  const practiceSet = await prisma.practiceSet.findUnique({
-    where: { id: validId },
-    select: { title: true, type: true, subject: { select: { userId: true } } },
-  })
-
-  if (!practiceSet || practiceSet.subject.userId !== user.id) {
-    throw new Error('Unauthorized')
-  }
-
-  // Only a changed title is checked, so a legacy title never blocks saving content.
   const t = await getT()
-  let validTitle = practiceSet.title
-  if (title !== practiceSet.title) {
+
+  // Rename only: one statement, which also checks ownership.
+  if (content === undefined) {
     const titleError = nameError(title, t)
     if (titleError) return { error: titleError } satisfies SaveRefusal
+    const [renamed] = await prisma.$queryRaw<SetRow[]>`
+      UPDATE "PracticeSet" p
+      SET title = ${nameSchema.parse(title)}, "updatedAt" = ${utcNow()}::timestamp(3)
+      FROM "Subject" s
+      WHERE p.id = ${validId} AND s.id = p."subjectId" AND s."userId" = ${user.id}
+      RETURNING p.id, p."subjectId", p.title, p.type, p."createdAt", p."updatedAt"
+    `
+    if (!renamed) throw new Error('Unauthorized')
+    return { ...renamed, serverTime: Date.now() }
+  }
+
+  // The type decides how the content is checked. A valid title can be written as is;
+  // an invalid one is only accepted when it's the set's current (legacy) title.
+  const claimedType = practiceTypeSchema.safeParse(type)
+  const titleOk = nameError(title, t) === null
+  let current: { title: string; type: string } | null = null
+  if (!claimedType.success || !titleOk) {
+    current = await prisma.practiceSet.findFirst({
+      where: { id: validId, subject: { userId: user.id } },
+      select: { title: true, type: true },
+    })
+    if (!current) throw new Error('Unauthorized')
+  }
+  const setType = current?.type ?? (claimedType.success ? claimedType.data : '')
+
+  let validTitle: string = title
+  if (!titleOk) {
+    if (title !== current!.title) return { error: nameError(title, t)! } satisfies SaveRefusal
+    validTitle = current!.title
+  } else {
     validTitle = nameSchema.parse(title)
   }
 
-  let validContent: unknown = undefined
-  if (content !== undefined) {
-    const parsed = parseContent(practiceSet.type, content, t)
-    if (!parsed.ok) return { error: parsed.error } satisfies SaveRefusal
-    validContent = ensureQuestionIds(practiceSet.type, parsed.data)
-  }
+  const parsed = parseContent(setType, content, t)
+  if (!parsed.ok) return { error: parsed.error } satisfies SaveRefusal
+  const validContent = ensureQuestionIds(setType, parsed.data)
 
-  // A rename doesn't send the content back (it can be several MB of images).
-  const updated = validContent === undefined
-    ? await prisma.practiceSet.update({
-        where: { id: validId },
-        data: { title: validTitle },
-        select: { id: true, subjectId: true, title: true, type: true, createdAt: true, updatedAt: true },
-      })
-    : await prisma.practiceSet.update({
-        where: { id: validId },
-        data: { title: validTitle, content: validContent as any },
-      })
+  // One statement: written only if this user owns the set and the type matches.
+  const [updated] = await prisma.$queryRaw<SetRow[]>`
+    UPDATE "PracticeSet" p
+    SET title = ${validTitle}, content = ${JSON.stringify(validContent)}::jsonb, "updatedAt" = ${utcNow()}::timestamp(3)
+    FROM "Subject" s
+    WHERE p.id = ${validId} AND p.type = ${setType} AND s.id = p."subjectId" AND s."userId" = ${user.id}
+    RETURNING p.id, p."subjectId", p.title, p.type, p."createdAt", p."updatedAt"
+  `
+  if (!updated) throw new Error('Unauthorized')
 
-  // Questions removed in this edit no longer need reviewing.
-  if (validContent !== undefined && practiceSet.type === 'mcq' && Array.isArray(validContent)) {
-    const ids = validContent
-      .map((q) => (q as { id?: unknown })?.id)
-      .filter((id): id is string => typeof id === 'string')
-    await prisma.reviewItem
-      .deleteMany({ where: { practiceSetId: validId, questionId: { notIn: ids } } })
-      .catch((error) => console.error('Removing review items of deleted questions failed:', error))
-  }
+  removeStaleReviewItems(validId, setType, validContent)
 
-  return { ...updated, serverTime: Date.now() }
+  return { ...updated, content: contentIfChanged(validContent, content), serverTime: Date.now() }
 }

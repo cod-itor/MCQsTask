@@ -1,7 +1,8 @@
 'use server'
 
 import prisma from '@/lib/prisma'
-import { getCurrentUser, getSessionUser } from '@/lib/supabase/get-user'
+import { getSessionUser } from '@/lib/supabase/get-user'
+import { after } from 'next/server'
 import { z } from 'zod'
 import { lapseReview, newReviewSchedule } from '@/lib/progress/sm2'
 import type { AttemptSummary } from '@/lib/progress/stats'
@@ -63,59 +64,69 @@ export async function recordAttempt(input: AttemptInput): Promise<{ ok: boolean;
 }
 
 async function saveAttempt(input: AttemptInput): Promise<{ ok: boolean }> {
-  const user = await getCurrentUser()
+  // Verified locally from the session token (no Supabase Auth call); the insert below
+  // only accepts the user's own set. See docs/PERFORMANCE.md ("Auth checks").
+  const user = await getSessionUser()
   if (!user) return { ok: false }
   const parsed = attemptSchema.safeParse(input)
   if (!parsed.success) return { ok: false }
   const attempt = parsed.data
+  const results = attempt.results.map(({ questionId, correct, practiceSetId: setId }) =>
+    setId ? { questionId, correct, practiceSetId: setId } : { questionId, correct }
+  )
 
-  let setTitle = 'Review'
-  let subjectName = 'Review'
-  let subjectId: string | null = null
-  let practiceSetId: string | null = null
-  let setContent: unknown = null
-
-  if (attempt.mode !== 'review') {
-    const set = await prisma.practiceSet.findFirst({
-      where: { id: attempt.practiceSetId!, subject: { userId: user.id } },
-      select: { id: true, title: true, type: true, content: true, subject: { select: { id: true, name: true } } },
+  if (attempt.mode === 'review') {
+    await prisma.attempt.create({
+      data: {
+        userId: user.id,
+        practiceSetId: null,
+        subjectId: null,
+        setTitle: 'Review',
+        subjectName: 'Review',
+        mode: attempt.mode,
+        score: attempt.score,
+        total: attempt.total,
+        durationMs: attempt.durationMs,
+        results,
+      },
     })
-    if (!set) return { ok: false }
-    practiceSetId = set.id
-    setTitle = set.title
-    subjectName = set.subject.name
-    subjectId = set.subject.id
-    if (set.type === 'mcq') setContent = set.content
+    return { ok: true }
   }
 
-  await prisma.attempt.create({
-    data: {
-      userId: user.id,
-      practiceSetId,
-      subjectId,
-      setTitle,
-      subjectName,
-      mode: attempt.mode,
-      score: attempt.score,
-      total: attempt.total,
-      durationMs: attempt.durationMs,
-      results: attempt.results.map(({ questionId, correct, practiceSetId: setId }) =>
-        setId ? { questionId, correct, practiceSetId: setId } : { questionId, correct }
-      ),
-    },
-  })
+  // One statement: the attempt is saved only for the user's own set, with the set's
+  // and subject's names copied in (they're kept if the set is deleted later).
+  const [saved] = await prisma.$queryRaw<{ type: string }[]>`
+    WITH src AS (
+      SELECT p.id, p.title, p.type, s.id AS "subjectId", s.name AS "subjectName"
+      FROM "PracticeSet" p
+      JOIN "Subject" s ON s.id = p."subjectId"
+      WHERE p.id = ${attempt.practiceSetId!} AND s."userId" = ${user.id}
+    ), ins AS (
+      INSERT INTO "Attempt" (id, "userId", "practiceSetId", "subjectId", "setTitle", "subjectName", mode, score, total, "durationMs", results, "createdAt")
+      SELECT ${crypto.randomUUID()}, ${user.id}, src.id, src."subjectId", src.title, src."subjectName", ${attempt.mode},
+             ${attempt.score}, ${attempt.total}, ${attempt.durationMs}, ${JSON.stringify(results)}::jsonb, ${new Date().toISOString()}::timestamp(3)
+      FROM src
+      RETURNING id
+    )
+    SELECT src.type FROM src, ins
+  `
+  if (!saved) return { ok: false }
 
-  // Mistakes in MCQ practice and exams go to review (only questions that really exist in the set).
-  if ((attempt.mode === 'practice' || attempt.mode === 'exam') && practiceSetId && setContent) {
-    const ids = mcqIds(setContent)
-    const wrong = [...new Set(attempt.results.filter((r) => !r.correct && ids.has(r.questionId)).map((r) => r.questionId))]
-    if (wrong.length > 0) {
+  // Mistakes in MCQ practice and exams go to review (only questions that really exist
+  // in the set). Done after the response: nothing on screen waits for it.
+  const practiceSetId = attempt.practiceSetId!
+  const wrongIds = [...new Set(attempt.results.filter((r) => !r.correct).map((r) => r.questionId))]
+  if ((attempt.mode === 'practice' || attempt.mode === 'exam') && saved.type === 'mcq' && wrongIds.length > 0) {
+    after(async () => {
       try {
-        await addMistakes(user.id, practiceSetId, wrong)
+        const set = await prisma.practiceSet.findUnique({ where: { id: practiceSetId }, select: { content: true } })
+        const ids = mcqIds(set?.content)
+        const wrong = wrongIds.filter((id) => ids.has(id))
+        if (wrong.length > 0) await addMistakes(user.id, practiceSetId, wrong)
       } catch (error) {
         console.error('Saving review items failed:', error)
       }
-    }
+    })
   }
 
   return { ok: true }

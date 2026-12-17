@@ -1,7 +1,7 @@
 'use server'
 
 import prisma from '@/lib/prisma'
-import { getCurrentUser, getSessionUser } from '@/lib/supabase/get-user'
+import { getSessionUser } from '@/lib/supabase/get-user'
 import { z } from 'zod'
 import { scheduleReview } from '@/lib/progress/sm2'
 import type { MCQ } from '@/lib/types'
@@ -121,7 +121,8 @@ const answerSchema = z.object({ itemId: z.string().trim().min(1).max(100), corre
 
 /** Grades one review answer and schedules the next review. */
 export async function submitReviewAnswer(itemId: string, correct: boolean): Promise<{ ok: boolean; dueAt?: string }> {
-  const user = await getCurrentUser()
+  // Verified locally from the session token; the item must be the user's own (userId below).
+  const user = await getSessionUser()
   if (!user) return { ok: false }
   const parsed = answerSchema.safeParse({ itemId, correct })
   if (!parsed.success) return { ok: false }
