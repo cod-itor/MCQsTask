@@ -16,8 +16,6 @@ import { dashboard } from "./km/dashboard"
 import { rlEditor } from "./km/rlEditor"
 import { mcqEditor } from "./km/mcqEditor"
 import { landing } from "./km/landing"
-import { progress } from "./km/progress"
-import { review } from "./km/review"
 import { share } from "./km/share"
 import { save } from "./km/save"
 import { workspace } from "./km/workspace"
@@ -32,8 +30,6 @@ export const km: Record<MessageKey, string> = {
   ...rlEditor,
   ...mcqEditor,
   ...landing,
-  ...progress,
-  ...review,
   ...share,
   ...save,
   ...workspace,

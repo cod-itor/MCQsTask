@@ -67,5 +67,5 @@ export default function ResultsPage() {
     )
   }
 
-  return <Results state={examState} onRestart={handleRestart} darkMode={darkMode} onOpenMobileSidebar={() => {}} />
+  return <Results state={examState} onRestart={handleRestart} darkMode={darkMode} />
 }

@@ -293,3 +293,38 @@ html:lang(km) body {
     display: none;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Study screens: small feedback animations (transform/opacity only).
+   Off with reduced motion: the colours and icons still show the result.
+   --------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: no-preference) {
+  .study-pop {
+    animation: study-pop 360ms cubic-bezier(0.2, 0.9, 0.3, 1.3);
+  }
+  .study-shake {
+    animation: study-shake 360ms ease-in-out;
+  }
+  .study-confetti-piece {
+    animation: study-confetti var(--dur, 1.8s) cubic-bezier(0.2, 0.6, 0.4, 1) var(--delay, 0s) forwards;
+  }
+}
+@keyframes study-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.03); }
+  100% { transform: scale(1); }
+}
+@keyframes study-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(2px); }
+}
+@keyframes study-confetti {
+  0% { transform: translate3d(0, -10px, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(var(--dx, 0px), 260px, 0) rotate(var(--rot, 360deg)); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .study-confetti-piece { display: none; }
+}

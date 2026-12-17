@@ -13,8 +13,6 @@ import { dashboard } from "./en/dashboard"
 import { rlEditor } from "./en/rlEditor"
 import { mcqEditor } from "./en/mcqEditor"
 import { landing } from "./en/landing"
-import { progress } from "./en/progress"
-import { review } from "./en/review"
 import { share } from "./en/share"
 import { save } from "./en/save"
 import { workspace } from "./en/workspace"
@@ -29,8 +27,6 @@ export const en = {
   ...rlEditor,
   ...mcqEditor,
   ...landing,
-  ...progress,
-  ...review,
   ...share,
   ...save,
   ...workspace,

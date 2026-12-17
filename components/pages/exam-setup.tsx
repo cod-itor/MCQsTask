@@ -1,32 +1,24 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ArrowLeft, Clock, ListChecks, Minus, Plus, Timer } from "lucide-react";
 import { useSubjects } from "@/lib/subject-context";
 import { useT } from "@/lib/i18n/client";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
 interface ExamSetupProps {
   onStart: (duration: number, numQuestions: number) => void;
   onBack: () => void;
   darkMode: boolean;
-  onOpenMobileSidebar?: () => void;
 }
 
 const DURATION_OPTIONS = [5, 10, 15, 30, 45, 60, 90, 120, 180];
+const QUESTION_PRESETS = [10, 20, 50, 100];
+/** Default question count: 20, or the whole set when it is smaller. */
+const DEFAULT_QUESTIONS = 20;
 
-export default function ExamSetup({
-  onStart,
-  onBack,
-  darkMode,
-  onOpenMobileSidebar,
-}: ExamSetupProps) {
+export default function ExamSetup({ onStart, onBack }: ExamSetupProps) {
   const t = useT();
   const { activeSubjectId, activeMcqSetId, getMcqSet, subjects } = useSubjects();
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
@@ -35,24 +27,31 @@ export default function ExamSetup({
 
   const [duration, setDuration] = useState(30);
   const [numQuestions, setNumQuestions] = useState(
-    Math.min(10, totalQuestions)
+    Math.min(DEFAULT_QUESTIONS, totalQuestions)
   );
   const [questionInput, setQuestionInput] = useState(
-    String(Math.min(10, totalQuestions))
+    String(Math.min(DEFAULT_QUESTIONS, totalQuestions))
   );
-
-  const [showDurationOptions, setShowDurationOptions] = useState(false);
 
   // The selected file can arrive after the first render (it is restored after a
   // refresh): fill in the default question count once it does.
   useEffect(() => {
     if (numQuestions === 0 || numQuestions > totalQuestions) {
-      const next = Math.min(10, totalQuestions);
+      const next = Math.min(DEFAULT_QUESTIONS, totalQuestions);
       setNumQuestions(next);
       setQuestionInput(String(next));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [totalQuestions]);
+
+  /** Keeps the count between 1 and the number of questions in the set. */
+  const commitQuestions = (raw: number) => {
+    let value = raw;
+    if (Number.isNaN(value) || value < 1) value = 1;
+    else if (value > totalQuestions) value = totalQuestions;
+    setNumQuestions(value);
+    setQuestionInput(String(value));
+  };
 
   const handleStart = () => {
     if (duration > 0 && numQuestions > 0 && numQuestions <= totalQuestions) {
@@ -60,201 +59,171 @@ export default function ExamSetup({
     }
   };
 
+  const secondsPerQuestion = numQuestions > 0 ? Math.round((duration * 60) / numQuestions) : 0;
+  const canStart = !!activeSubjectId && totalQuestions > 0;
+
   return (
-    <div
-      className={`min-h-screen flex items-center justify-center p-4 pt-24 transition-colors duration-300 ${
-        "bg-background"
-      }`}
-    >
-      <div className="w-full max-w-md">
-        <Card className={""}>
-          <CardHeader className={"text-center"}>
-            <CardTitle className={`text-3xl ${"dark:text-white"}`}>
-              {t("examSetup.title")}
-            </CardTitle>
-            <CardDescription className={"dark:text-slate-400"}>
-              {currentSubject?.name ? `${currentSubject.name} > ${currentSet?.name || t("examSetup.setFallback")}` : t("examSetup.configure")}
-            </CardDescription>
-          </CardHeader>
+    <div className="min-h-screen bg-background pt-24 md:pt-28">
+      <div className="mx-auto w-full max-w-xl px-4 pb-32 md:pb-12">
+        <div className="mb-5 flex items-center gap-2">
+          <Button variant="ghost" size="icon" className="size-10 shrink-0 rounded-full" onClick={onBack} aria-label={t("common.back")}>
+            <ArrowLeft className="size-5" aria-hidden="true" />
+          </Button>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight">{t("examSetup.title")}</h1>
+            <p className="truncate text-sm text-muted-foreground">
+              {currentSubject?.name
+                ? `${currentSubject.name} · ${currentSet?.name || t("examSetup.setFallback")}`
+                : t("examSetup.configure")}
+            </p>
+          </div>
+        </div>
 
-          <CardContent className="space-y-6 pt-6">
-            {/* Subject Info */}
-            <div
-              className={`p-3 rounded-lg ${
-                "bg-blue-50 border border-blue-200 dark:bg-slate-700 dark:border dark:border-slate-600"
-              }`}
-            >
-              <p
-                className={`text-sm ${
-                  "text-foreground"
-                }`}
-              >
-                <strong>{t("examSetup.subjectLabel")}</strong>{" "}
-                {currentSubject?.name || t("examSetup.noSubject")}
-              </p>
-              <p
-                className={`text-xs ${
-                  "text-muted-foreground"
-                }`}
-              >
-                {t("examSetup.available", { count: totalQuestions })}
-              </p>
+        <div className="space-y-4">
+          {/* Set summary */}
+          <div className="flex items-center gap-3 rounded-2xl border bg-card p-4">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <ListChecks className="size-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0">
+              <p className="truncate font-semibold">{currentSet?.name || currentSubject?.name || t("examSetup.noSubject")}</p>
+              <p className="text-sm text-muted-foreground">{t("examSetup.available", { count: totalQuestions })}</p>
             </div>
+          </div>
 
-            {/* Duration */}
-            <div>
-              <label
-                className={`block text-sm font-semibold mb-2 ${
-                  "text-foreground"
-                }`}
-              >
+          {/* Duration */}
+          <section className="rounded-2xl border bg-card p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <Clock className="size-4 text-muted-foreground" aria-hidden="true" />
                 {t("examSetup.duration")}
+              </h2>
+              <span className="text-sm font-bold text-primary tabular-nums">{t("examSetup.minutes", { count: duration })}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5" role="radiogroup" aria-label={t("examSetup.duration")}>
+              {DURATION_OPTIONS.map((time) => (
                 <button
+                  key={time}
                   type="button"
-                  onClick={() => setShowDurationOptions((v) => !v)}
-                  className="ml-2 text-blue-600 font-semibold hover:underline"
+                  role="radio"
+                  aria-checked={duration === time}
+                  onClick={() => setDuration(time)}
+                  className={cn(
+                    "h-11 rounded-xl border text-sm font-semibold tabular-nums transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none",
+                    duration === time
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background hover:bg-accent"
+                  )}
                 >
-                  {t("examSetup.minutes", { count: duration })}
+                  {t("examSetup.minutesShort", { count: time })}
                 </button>
-              </label>
+              ))}
+            </div>
+            <input
+              type="range"
+              min="5"
+              max="180"
+              step="5"
+              value={duration}
+              onChange={(e) => setDuration(Number(e.target.value))}
+              aria-label={t("examSetup.duration")}
+              className="mt-4 h-2 w-full cursor-pointer accent-primary"
+            />
+            <div className="mt-1 flex justify-between text-xs text-muted-foreground">
+              <span>{t("examSetup.minutesShort", { count: 5 })}</span>
+              <span>{t("examSetup.minutesShort", { count: 180 })}</span>
+            </div>
+          </section>
 
-              {showDurationOptions && (
-                <div
-                  className={`mb-3 grid grid-cols-3 gap-2 rounded-lg p-3 border text-sm ${
-                    "bg-white border-gray-200 dark:bg-slate-800 dark:border-slate-600"
-                  }`}
+          {/* Number of questions */}
+          <section className="rounded-2xl border bg-card p-4">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+              <ListChecks className="size-4 text-muted-foreground" aria-hidden="true" />
+              <label htmlFor="exam-question-count">{t("examSetup.numQuestions")}</label>
+            </h2>
+            <div className="mb-3 grid grid-cols-5 gap-2" role="radiogroup" aria-label={t("examSetup.numQuestions")}>
+              {[...QUESTION_PRESETS.filter((n) => n < totalQuestions), totalQuestions].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  role="radio"
+                  aria-checked={numQuestions === n}
+                  disabled={totalQuestions === 0}
+                  onClick={() => commitQuestions(n)}
+                  className={cn(
+                    "h-11 rounded-xl border px-1 text-sm font-semibold tabular-nums transition-colors focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50",
+                    numQuestions === n
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background hover:bg-accent"
+                  )}
                 >
-                  {DURATION_OPTIONS.map((time) => (
-                    <button
-                      key={time}
-                      onClick={() => {
-                        setDuration(time);
-                        setShowDurationOptions(false);
-                      }}
-                      className={`rounded-md px-2 py-1 font-medium transition ${
-                        duration === time
-                          ? "bg-blue-600 text-white"
-                          : "bg-gray-100 hover:bg-gray-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
-                      }`}
-                    >
-                      {t("examSetup.minutesShort", { count: time })}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <input
-                type="range"
-                min="5"
-                max="180"
-                step="5"
-                value={duration}
-                onChange={(e) => setDuration(Number(e.target.value))}
-                className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
-              />
-
-              <div
-                className={`flex justify-between text-xs mt-1 ${
-                  "text-muted-foreground"
-                }`}
-              >
-                <span>{t("examSetup.minutesShort", { count: 5 })}</span>
-                <span>{t("examSetup.minutesShort", { count: 180 })}</span>
-              </div>
+                  {n === totalQuestions ? t("examSetup.allCount", { count: n }) : n}
+                </button>
+              ))}
             </div>
-
-            {/* Number of Questions */}
-            <div>
-              <label
-                className={`block text-sm font-semibold mb-2 ${
-                  "text-foreground"
-                }`}
-              >
-                {t("examSetup.numQuestions")}
-              </label>
-
-              <div className="flex items-center gap-3 mb-3">
-                <input
-                  type="number"
-                  min={1}
-                  max={totalQuestions}
-                  value={questionInput}
-                  onChange={(e) => {
-                    setQuestionInput(e.target.value);
-                  }}
-                  onBlur={() => {
-                    let value = Number(questionInput);
-
-                    if (!questionInput || Number.isNaN(value) || value < 1) {
-                      value = 1;
-                    } else if (value > totalQuestions) {
-                      value = totalQuestions;
-                    }
-
-                    setNumQuestions(value);
-                    setQuestionInput(String(value));
-                  }}
-                  className={`w-24 rounded-md border px-3 py-1.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                    "bg-white border-gray-300 text-gray-900 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
-                  }`}
-                />
-
-                <span
-                  className={`text-sm ${
-                    "text-muted-foreground"
-                  }`}
-                >
-                  {t("examSetup.ofTotal", { total: totalQuestions })}
-                </span>
-              </div>
-            </div>
-
-            {/* Info */}
-            <div
-              className={`p-4 rounded-lg border text-sm ${
-                "bg-blue-50 border-blue-200 text-gray-700 dark:bg-slate-900 dark:border-slate-600 dark:text-slate-100"
-              }`}
-            >
-              <p>
-                <strong>{t("examSetup.timePerQuestion")}</strong>{" "}
-                {t("examSetup.seconds", { count: Math.round((duration * 60) / numQuestions) })}
-              </p>
-            </div>
-
-            {/* Actions */}
-            <div className="flex gap-3">
+            <div className="flex items-center gap-2">
               <Button
                 variant="outline"
-                onClick={onBack}
-                className={`flex-1 ${
-                  ""
-                }`}
+                size="icon"
+                className="size-12 shrink-0 rounded-xl"
+                onClick={() => commitQuestions(numQuestions - 1)}
+                disabled={numQuestions <= 1}
+                aria-label={t("examSetup.fewer")}
               >
-                {t("common.back")}
+                <Minus className="size-5" aria-hidden="true" />
               </Button>
-
-              {onOpenMobileSidebar && (
-                <Button
-                  variant="outline"
-                  onClick={onOpenMobileSidebar}
-                  className={
-                    ""
-                  }
-                >
-                  {t("examSetup.menu")}
-                </Button>
-              )}
-
+              <input
+                id="exam-question-count"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={totalQuestions}
+                value={questionInput}
+                onChange={(e) => {
+                  setQuestionInput(e.target.value);
+                }}
+                onBlur={() => commitQuestions(questionInput ? Number(questionInput) : 1)}
+                className="h-12 w-full min-w-0 flex-1 rounded-xl border bg-background px-3 text-center text-lg font-bold tabular-nums focus:ring-[3px] focus:ring-ring/50 focus:outline-none"
+              />
               <Button
-                onClick={handleStart}
-                disabled={!activeSubjectId || totalQuestions === 0}
-                className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
+                variant="outline"
+                size="icon"
+                className="size-12 shrink-0 rounded-xl"
+                onClick={() => commitQuestions(numQuestions + 1)}
+                disabled={numQuestions >= totalQuestions}
+                aria-label={t("examSetup.more")}
               >
-                {t("examSetup.start")}
+                <Plus className="size-5" aria-hidden="true" />
               </Button>
             </div>
-          </CardContent>
-        </Card>
+            <div className="mt-2 flex items-center justify-between gap-2 text-sm text-muted-foreground">
+              <span>{t("examSetup.ofTotal", { total: totalQuestions })}</span>
+              <span className="text-xs">{t("examSetup.randomHint")}</span>
+            </div>
+          </section>
+
+          <div className="flex items-center gap-2 rounded-2xl bg-secondary/60 px-4 py-3 text-sm">
+            <Timer className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="text-muted-foreground">{t("examSetup.timePerQuestion")}</span>
+            <span className="ml-auto font-semibold tabular-nums">{t("examSetup.seconds", { count: secondsPerQuestion })}</span>
+          </div>
+
+          {/* Desktop: start button in place. */}
+          <Button
+            onClick={handleStart}
+            disabled={!canStart}
+            className="hidden h-12 w-full rounded-xl text-base font-semibold md:flex"
+          >
+            {t("examSetup.start")}
+          </Button>
+        </div>
+      </div>
+
+      {/* Phones: start button in the thumb zone. */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur md:hidden">
+        <Button onClick={handleStart} disabled={!canStart} className="h-12 w-full rounded-xl text-base font-semibold">
+          {t("examSetup.start")}
+        </Button>
       </div>
     </div>
   );
