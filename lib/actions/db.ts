@@ -1,7 +1,7 @@
 'use server'
 
 import prisma from '@/lib/prisma'
-import { getCurrentUser } from '@/lib/supabase/get-user'
+import { getCurrentUser, getSessionUser } from '@/lib/supabase/get-user'
 import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { ensureQuestionIds } from '@/lib/question-ids'
@@ -54,43 +54,139 @@ async function requireUser() {
 
 // ---- Queries -----------------------------------------------------------
 
-export async function getSubjects() {
-  const user = await getCurrentUser()
+/** A practice set without its content (loaded on demand with getPracticeSetContent). */
+export interface PracticeSetMeta {
+  id: string
+  subjectId: string
+  title: string
+  type: string
+  createdAt: Date
+  updatedAt: Date
+  /** Number of items in the content (questions, passages or words). */
+  count: number
+}
+
+export interface SubjectMeta {
+  id: string
+  name: string
+  isFavorite: boolean
+  createdAt: Date
+  updatedAt: Date
+  practiceSets: PracticeSetMeta[]
+}
+
+interface SubjectSetRow {
+  dbEmail: string | null
+  subjectId: string | null
+  subjectName: string | null
+  isFavorite: boolean | null
+  subjectCreatedAt: Date | null
+  subjectUpdatedAt: Date | null
+  setId: string | null
+  title: string | null
+  type: string | null
+  setCreatedAt: Date | null
+  setUpdatedAt: Date | null
+  count: number | null
+}
+
+/** Makes sure the user's row exists and has the current email. Rarely needed (see getSubjects). */
+async function ensureUserRow(user: { id: string; email?: string }, dbEmail: string | null) {
+  try {
+    if (dbEmail === null) {
+      if (user.email) await prisma.user.create({ data: { id: user.id, email: user.email } })
+    } else if (user.email && dbEmail !== user.email) {
+      await prisma.user.update({ where: { id: user.id }, data: { email: user.email } })
+    }
+  } catch (error) {
+    // A parallel render may have created the row first (P2002); safe to ignore.
+    console.error('Ensuring user row in getSubjects failed, likely a race condition:', error)
+  }
+}
+
+/**
+ * The user's subjects and their sets' metadata (no content), newest subject first.
+ * One database round trip: content is loaded per set when it's opened, so a page
+ * no longer carries every question and image of every set.
+ */
+export async function getSubjects(): Promise<SubjectMeta[]> {
+  const user = await getSessionUser()
 
   if (!user) {
     return []
   }
 
-  // Make sure the user row exists, without writing to the database on every render.
-  const ensureUser = async () => {
-    try {
-      const existing = await prisma.user.findUnique({
-        where: { id: user.id },
-        select: { email: true },
-      })
-      if (!existing) {
-        await prisma.user.create({ data: { id: user.id, email: user.email! } })
-      } else if (user.email && existing.email !== user.email) {
-        await prisma.user.update({ where: { id: user.id }, data: { email: user.email } })
+  // The left join from a single row always returns at least one row, so the user's
+  // row (and its email) is known even without subjects.
+  const rows = await prisma.$queryRaw<SubjectSetRow[]>`
+    SELECT
+      (SELECT u.email FROM "User" u WHERE u.id = ${user.id}) AS "dbEmail",
+      s.id AS "subjectId", s.name AS "subjectName", s."isFavorite",
+      s."createdAt" AS "subjectCreatedAt", s."updatedAt" AS "subjectUpdatedAt",
+      p.id AS "setId", p.title, p.type, p."createdAt" AS "setCreatedAt", p."updatedAt" AS "setUpdatedAt",
+      CASE WHEN jsonb_typeof(p.content) = 'array' THEN jsonb_array_length(p.content) ELSE 0 END AS "count"
+    FROM (SELECT 1) AS one
+    LEFT JOIN "Subject" s ON s."userId" = ${user.id}
+    LEFT JOIN "PracticeSet" p ON p."subjectId" = s.id
+    ORDER BY s."createdAt" DESC, s.id, p."createdAt" ASC, p.id
+  `
+
+  // Normally a no-op: the row is created on the first visit and kept in sync if the
+  // email changes (only then is there a write).
+  const dbEmail = rows[0]?.dbEmail ?? null
+  if (dbEmail === null || (user.email && dbEmail !== user.email)) {
+    await ensureUserRow(user, dbEmail)
+  }
+
+  const subjects: SubjectMeta[] = []
+  const byId = new Map<string, SubjectMeta>()
+  for (const row of rows) {
+    if (!row.subjectId) continue
+    let subject = byId.get(row.subjectId)
+    if (!subject) {
+      subject = {
+        id: row.subjectId,
+        name: row.subjectName ?? '',
+        isFavorite: row.isFavorite ?? false,
+        createdAt: row.subjectCreatedAt!,
+        updatedAt: row.subjectUpdatedAt!,
+        practiceSets: [],
       }
-    } catch (error) {
-      // A parallel render may have created the row first (P2002); safe to ignore.
-      console.error('Ensuring user row in getSubjects failed, likely a race condition:', error)
+      byId.set(row.subjectId, subject)
+      subjects.push(subject)
+    }
+    if (row.setId) {
+      subject.practiceSets.push({
+        id: row.setId,
+        subjectId: row.subjectId,
+        title: row.title ?? '',
+        type: row.type ?? '',
+        createdAt: row.setCreatedAt!,
+        updatedAt: row.setUpdatedAt!,
+        count: Number(row.count ?? 0),
+      })
     }
   }
 
-  const [, subjects] = await Promise.all([
-    ensureUser(),
-    prisma.subject.findMany({
-      where: { userId: user.id },
-      include: {
-        practiceSets: true
-      },
-      orderBy: { createdAt: 'desc' }
-    }),
-  ])
-
   return subjects
+}
+
+/**
+ * One set's content, loaded when the set is opened (practice, exam, editors).
+ * Only the owner can read it.
+ */
+export async function getPracticeSetContent(id: string) {
+  const user = await getSessionUser()
+  if (!user) redirect('/login?reason=session_expired')
+  const validId = parseOrThrow(idSchema, id, 'file id')
+
+  const set = await prisma.practiceSet.findFirst({
+    where: { id: validId, subject: { userId: user.id } },
+    select: { id: true, type: true, content: true, updatedAt: true },
+  })
+  if (!set) throw new Error('File not found')
+
+  return { id: set.id, type: set.type, content: set.content, updatedAt: set.updatedAt, serverTime: Date.now() }
 }
 
 // ---- Subjects ----------------------------------------------------------
@@ -180,7 +276,8 @@ export async function savePracticeSet(subjectId: string, title: string, type: st
 
   // Verify they own the subject
   const subject = await prisma.subject.findUnique({
-    where: { id: validSubjectId, userId: user.id }
+    where: { id: validSubjectId, userId: user.id },
+    select: { id: true },
   })
 
   if (!subject) throw new Error('Subject not found or unauthorized')
@@ -201,10 +298,10 @@ export async function deletePracticeSet(id: string) {
   const user = await requireUser()
   const validId = parseOrThrow(idSchema, id, 'file id')
 
-  // We need to verify ownership through the subject
+  // We need to verify ownership through the subject (without loading the content).
   const practiceSet = await prisma.practiceSet.findUnique({
     where: { id: validId },
-    include: { subject: true }
+    select: { subject: { select: { userId: true } } },
   })
 
   if (!practiceSet || practiceSet.subject.userId !== user.id) {
@@ -230,7 +327,7 @@ export async function updatePracticeSet(id: string, title: string, content?: unk
 
   const practiceSet = await prisma.practiceSet.findUnique({
     where: { id: validId },
-    include: { subject: true }
+    select: { title: true, type: true, subject: { select: { userId: true } } },
   })
 
   if (!practiceSet || practiceSet.subject.userId !== user.id) {
@@ -253,12 +350,17 @@ export async function updatePracticeSet(id: string, title: string, content?: unk
     validContent = ensureQuestionIds(practiceSet.type, parsed.data)
   }
 
-  const updated = await prisma.practiceSet.update({
-    where: { id: validId },
-    data: validContent === undefined
-      ? { title: validTitle }
-      : { title: validTitle, content: validContent as any }
-  })
+  // A rename doesn't send the content back (it can be several MB of images).
+  const updated = validContent === undefined
+    ? await prisma.practiceSet.update({
+        where: { id: validId },
+        data: { title: validTitle },
+        select: { id: true, subjectId: true, title: true, type: true, createdAt: true, updatedAt: true },
+      })
+    : await prisma.practiceSet.update({
+        where: { id: validId },
+        data: { title: validTitle, content: validContent as any },
+      })
 
   // Questions removed in this edit no longer need reviewing.
   if (validContent !== undefined && practiceSet.type === 'mcq' && Array.isArray(validContent)) {

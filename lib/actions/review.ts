@@ -1,7 +1,7 @@
 'use server'
 
 import prisma from '@/lib/prisma'
-import { getCurrentUser } from '@/lib/supabase/get-user'
+import { getCurrentUser, getSessionUser } from '@/lib/supabase/get-user'
 import { z } from 'zod'
 import { scheduleReview } from '@/lib/progress/sm2'
 import type { MCQ } from '@/lib/types'
@@ -34,7 +34,8 @@ function isUsableMcq(value: unknown): value is MCQ {
 
 /** Number of review questions due now (for the dashboard badge). */
 export async function getDueReviewCount(): Promise<number> {
-  const user = await getCurrentUser()
+  // Read-only: the session token is enough (no Supabase Auth call).
+  const user = await getSessionUser()
   if (!user) return 0
   try {
     return await prisma.reviewItem.count({ where: { userId: user.id, dueAt: { lte: new Date() } } })
@@ -50,7 +51,8 @@ export async function getDueReviewCount(): Promise<number> {
  * simply shown in their current form.
  */
 export async function getReviewQueue(): Promise<ReviewCard[] | null> {
-  const user = await getCurrentUser()
+  // Reads the user's own queue: the session token is enough (no Supabase Auth call).
+  const user = await getSessionUser()
   if (!user) return null
   try {
     return await loadReviewQueue(user.id)

@@ -3,6 +3,7 @@
 import { useEffect } from "react"
 import { useSubjects } from "@/lib/subject-context"
 import { saveOfflineSet, type OfflineSetKind } from "./store"
+import { isSetContentLoaded } from "../set-meta"
 
 /**
  * Keeps an offline copy of the set open on a practice page, so it can still be
@@ -36,7 +37,8 @@ export function useRememberOfflineSet(kind: OfflineSetKind) {
   const subjectName = subjects.find((s) => s.id === activeSubjectId)?.name ?? ""
 
   useEffect(() => {
-    if (!set || !items || items.length === 0) return
+    // Only a loaded set (sets arrive with metadata only until they're opened).
+    if (!set || !isSetContentLoaded(set) || !items || items.length === 0) return
     // After the page has painted: never compete with the practice screen.
     const timer = window.setTimeout(() => {
       void saveOfflineSet({
@@ -52,5 +54,5 @@ export function useRememberOfflineSet(kind: OfflineSetKind) {
     return () => window.clearTimeout(timer)
     // Saved again when the set's content or name changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, set?.id, set?.name, items, subjectName])
+  }, [kind, set?.id, set?.name, set?.contentLoaded, items, subjectName])
 }

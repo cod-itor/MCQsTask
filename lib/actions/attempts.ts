@@ -1,7 +1,7 @@
 'use server'
 
 import prisma from '@/lib/prisma'
-import { getCurrentUser } from '@/lib/supabase/get-user'
+import { getCurrentUser, getSessionUser } from '@/lib/supabase/get-user'
 import { z } from 'zod'
 import { lapseReview, newReviewSchedule } from '@/lib/progress/sm2'
 import type { AttemptSummary } from '@/lib/progress/stats'
@@ -151,7 +151,8 @@ export interface ProgressData {
 
 /** The user's attempts from the last year (newest first) for the Progress page. */
 export async function getProgressData(): Promise<ProgressData | null> {
-  const user = await getCurrentUser()
+  // Read-only: the session token is enough (no Supabase Auth call).
+  const user = await getSessionUser()
   if (!user) return null
   const since = new Date(Date.now() - 366 * 24 * 60 * 60 * 1000)
   let attempts, dueCount

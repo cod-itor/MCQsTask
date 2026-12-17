@@ -41,6 +41,8 @@ model Subject {
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   practiceSets PracticeSet[]
   attempts     Attempt[]
+
+  @@index([userId, createdAt])
 }
 
 model PracticeSet {
@@ -57,6 +59,8 @@ model PracticeSet {
   attempts    Attempt[]
   reviewItems ReviewItem[]
   shareLinks  ShareLink[]
+
+  @@index([subjectId])
 }
 
 // One finished practice/exam/reading/listening/review session.
@@ -80,6 +84,8 @@ model Attempt {
   subject     Subject?     @relation(fields: [subjectId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
+  @@index([practiceSetId])
+  @@index([subjectId])
 }
 
 // A question the user got wrong, scheduled for review (SM-2 style).
@@ -103,6 +109,7 @@ model ReviewItem {
 
   @@unique([userId, practiceSetId, questionId])
   @@index([userId, dueAt])
+  @@index([practiceSetId])
 }
 
 // A public, read-only link to one practice set (/s/<slug>).

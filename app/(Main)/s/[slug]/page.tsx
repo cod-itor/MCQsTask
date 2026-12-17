@@ -1,6 +1,6 @@
 import type { Metadata } from "next"
 import { getSharedPreview } from "@/lib/share/queries"
-import { getCurrentUser } from "@/lib/supabase/get-user"
+import { getSessionUser } from "@/lib/supabase/get-user"
 import { getT } from "@/lib/i18n/server"
 import { SharedSetView, LinkUnavailable } from "@/components/share/shared-set-view"
 
@@ -19,7 +19,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 // Public route (readable while signed out): see lib/supabase/middleware.ts.
 export default async function SharedSetPage({ params }: Props) {
   const { slug } = await params
-  const [preview, user] = await Promise.all([getSharedPreview(slug), getCurrentUser()])
+  const [preview, user] = await Promise.all([getSharedPreview(slug), getSessionUser()])
   if (!preview) return <LinkUnavailable />
   return <SharedSetView slug={slug} preview={preview} isLoggedIn={!!user} />
 }

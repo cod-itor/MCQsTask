@@ -16,6 +16,14 @@ const nextConfig = {
     serverActions: {
       bodySizeLimit: '5mb',
     },
+    // Client router cache: a page rendered in the last 30 s is reused for back/forward
+    // and revisits instead of asking the server again (the default is 0 s for dynamic
+    // pages). The study pages read the client's own state, which is always current;
+    // Progress and Review refresh themselves in the background when reused
+    // (lib/refresh-on-revisit.tsx). Fully prefetched pages keep the default 5 minutes.
+    staleTimes: {
+      dynamic: 30,
+    },
   },
   // Send "/" straight to the landing page, before any rendering or auth work.
   async redirects() {
