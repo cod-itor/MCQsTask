@@ -369,7 +369,7 @@ export function SubjectProvider({
     const set = mcqSets[subjectId]?.find(s => s.id === setId);
     if (!set) throw new Error(t("subjects.fileNotFound"));
 
-    const saved = track(await updatePracticeSet(setId, set.name, rawMcqs));
+    const saved = track(await updatePracticeSet(setId, set.name, rawMcqs, "mcq"));
     const mcqs = savedContent(contentOf(saved), rawMcqs);
     const changes = { mcqs, ...savedMeta(saved, mcqs) };
     setMcqSets(prev => ({
@@ -440,7 +440,7 @@ export function SubjectProvider({
     const set = readingSets[subjectId]?.find(s => s.id === setId);
     if (!set) throw new Error(t("subjects.fileNotFound"));
 
-    const saved = track(await updatePracticeSet(setId, set.name, rawPassages));
+    const saved = track(await updatePracticeSet(setId, set.name, rawPassages, "reading"));
     const passages = savedContent(contentOf(saved), rawPassages);
     const changes = { passages, ...savedMeta(saved, passages) };
     setReadingSets(prev => ({
@@ -509,7 +509,7 @@ export function SubjectProvider({
 
     // Upload new images to Storage; any that can't be uploaded stay inline.
     const { content: hosted } = await hostInlineImages(rawQuestions);
-    const saved = track(await updatePracticeSet(setId, set.name, hosted));
+    const saved = track(await updatePracticeSet(setId, set.name, hosted, "listening"));
     const questions = savedContent(contentOf(saved), hosted);
     const changes = { questions, ...savedMeta(saved, questions) };
     setListeningSets(prev => ({
