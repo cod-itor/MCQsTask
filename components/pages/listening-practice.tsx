@@ -1,32 +1,46 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useAttemptSaver } from "@/lib/progress/use-attempt-saver";
 import { useSubjects } from "@/lib/subject-context";
 import { SafeHtml } from "@/components/safe-html";
 import { htmlToPlainText } from "@/lib/safe-html";
 import type { ListeningQuestion } from "@/lib/types";
 import { shuffleArray } from "@/lib/shuffle";
 import { Button } from "@/components/ui/button";
-import { Pause, Play, RefreshCw, Volume2, ArrowLeft, Check, XCircle, RotateCcw, Settings, Shuffle, Lightbulb, Maximize2, X, Keyboard } from "lucide-react";
+import { Pause, Play, RefreshCw, Volume2, ArrowLeft, Check, RotateCcw, Settings, Shuffle, Lightbulb, Maximize2, X, Keyboard, Minus, Plus, Undo2, SkipForward, Trophy } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import { DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/lib/i18n/client";
-import { resultsWithUniqueIds } from "@/lib/question-keys";
 import { rich } from "@/lib/i18n/rich";
-import { m, AnimatePresence, LazyMotion, MotionConfig, useAnimation, PanInfo, useMotionValue, useTransform } from "framer-motion";
+import { m, LazyMotion, MotionConfig, useAnimation, PanInfo, useMotionValue, useTransform, useReducedMotion } from "framer-motion";
+import { StudyBody, StudyBottomBar, StudyScreen, StudyTips, StudyTopBar, hasStudyTips, isTypingTarget } from "@/components/study/study-ui";
 
 // Animation features (including drag) load after the page is interactive.
 const loadMotionFeatures = () => import("./flashcard-motion-features").then((mod) => mod.default);
-import { Card, CardContent } from "@/components/ui/card";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 
 // Stable empty list: a new [] on every render would re-run the queue effect forever.
 const EMPTY_QUESTIONS: ListeningQuestion[] = [];
+
+/** The visible face of the card: fills most of a phone screen, without pushing the buttons off it. */
+const FACE_MIN_H = "min-h-[min(54vh,26rem)] md:min-h-[28rem]";
+
+/** A swipe commits past this distance (px) or this speed (px/s). */
+const SWIPE_DISTANCE = 110;
+const SWIPE_VELOCITY = 550;
+
+type CardAction = "know" | "learning" | "skip";
+
+/** A light tap of the phone's vibration motor when a swipe commits. */
+const buzz = (reduced: boolean | null) => {
+  if (reduced) return;
+  try {
+    navigator.vibrate?.(12);
+  } catch {
+    // Not supported.
+  }
+};
 
 interface ListeningPracticeProps {
   onBack: () => void;
@@ -37,25 +51,28 @@ interface ListeningPracticeProps {
 export default function ListeningPractice({
   onBack,
   darkMode,
-  onOpenMobileSidebar,
 }: ListeningPracticeProps) {
   const t = useT();
   const { activeSubjectId, activeListeningSetId, getListeningSet, isSelectionReady } = useSubjects();
   const currentSet = getListeningSet(activeSubjectId, activeListeningSetId);
-  
+
   const questions = currentSet?.questions || EMPTY_QUESTIONS;
-  
+
   // Flashcard State
   const [queue, setQueue] = useState([...questions]);
   const [knownCount, setKnownCount] = useState(0);
   const [learningCount, setLearningCount] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [showHint, setShowHint] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [fullscreenImageSrc, setFullscreenImageSrc] = useState<string | null>(null);
   const [isTrackProgress, setIsTrackProgress] = useState(true);
-  const [history, setHistory] = useState<{ card: any, action: "know" | "learning" }[]>([]);
-  
+  const [history, setHistory] = useState<{ card: ListeningQuestion, action: CardAction }[]>([]);
+  // Changes for every new top card, so it mounts fresh.
+  const [cardKey, setCardKey] = useState(0);
+  const busyRef = useRef(false);
+  const reducedMotion = useReducedMotion();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   // Old Audio Settings State
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -65,66 +82,39 @@ export default function ListeningPractice({
   const [expandedText, setExpandedText] = useState<{title: string, content: string} | null>(null);
 
   const controls = useAnimation();
-  const containerRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   const x = useMotionValue(0);
-  
-  const knowOpacity = useTransform(x, [20, 100], [0, 1]);
-  const learningOpacity = useTransform(x, [-20, -100], [0, 1]);
-  
+  // The card tilts with the drag, like a real card held at the bottom.
+  const rotate = useTransform(x, [-260, 260], [-14, 14]);
+
+  const knowOpacity = useTransform(x, [20, SWIPE_DISTANCE], [0, 1]);
+  const learningOpacity = useTransform(x, [-20, -SWIPE_DISTANCE], [0, 1]);
+
   const borderColor = useTransform(
     x,
     [-100, 0, 100],
     [
       "rgba(249, 115, 22, 1)", // Orange
-      darkMode ? "rgba(51, 65, 85, 1)" : "rgba(243, 232, 255, 1)", // Normal
+      darkMode ? "rgba(51, 65, 85, 1)" : "rgba(226, 232, 240, 1)", // Normal
       "rgba(34, 197, 94, 1)" // Green
     ]
   );
-  
+
   const boxShadow = useTransform(
     x,
     [-100, 0, 100],
     [
       "0 0 40px rgba(249, 115, 22, 0.4)",
-      darkMode ? "0 25px 50px -12px rgba(15, 23, 42, 0.5)" : "0 25px 50px -12px rgba(126, 34, 206, 0.05)",
+      darkMode ? "0 20px 40px -16px rgba(2, 6, 23, 0.6)" : "0 20px 40px -20px rgba(15, 23, 42, 0.18)",
       "0 0 40px rgba(34, 197, 94, 0.4)"
     ]
   );
 
   const currentCard = queue[0];
 
-  // Progress: one attempt per run through the deck (first answer per card counts).
-  const saveAttempt = useAttemptSaver();
-  const sessionStartRef = useRef(0);
-  const attemptSavedRef = useRef(false);
-  useEffect(() => {
-    if (queue.length > 0 || history.length === 0 || attemptSavedRef.current || !currentSet) return;
-    attemptSavedRef.current = true;
-    // First answer per card, keyed by the card itself: older decks can have
-    // missing or repeated ids.
-    const firstAnswer = new Map<object, { questionId: unknown; correct: boolean }>();
-    for (const entry of history) {
-      const card = entry.card;
-      if (card && !firstAnswer.has(card)) firstAnswer.set(card, { questionId: card.id, correct: entry.action === "know" });
-    }
-    const all = [...firstAnswer.values()];
-    saveAttempt({
-      practiceSetId: currentSet.id,
-      mode: "listening",
-      score: all.filter((r) => r.correct).length,
-      total: all.length,
-      durationMs: Math.max(0, Date.now() - sessionStartRef.current),
-      // Per-question results only where the id names exactly one card.
-      results: resultsWithUniqueIds(all, questions),
-    });
-  }, [queue.length, history, currentSet, saveAttempt]);
-
   // Shuffle effect
   useEffect(() => {
-    sessionStartRef.current = Date.now();
-    attemptSavedRef.current = false;
     if (isShuffled) {
       setQueue(shuffleArray(questions));
     } else {
@@ -140,14 +130,14 @@ export default function ListeningPractice({
       if (onEnd) setTimeout(onEnd, 100);
       return;
     }
-    
+
     window.speechSynthesis.cancel();
     // Cards may contain formatting tags: read only the text.
     const utterance = new SpeechSynthesisUtterance(htmlToPlainText(text));
-    
-    const hasKorean = /[\u3131-\uD79D]/ugi.test(text);
+
+    const hasKorean = /[ㄱ-힝]/ugi.test(text);
     utterance.lang = hasKorean ? "ko-KR" : "en-US";
-    
+
     const voices = window.speechSynthesis.getVoices();
     if (hasKorean) {
       const koreanVoice = voices.find(v => v.lang.startsWith('ko'));
@@ -156,7 +146,7 @@ export default function ListeningPractice({
       const englishVoice = voices.find(v => v.lang.startsWith('en'));
       if (englishVoice) utterance.voice = englishVoice;
     }
-    
+
     utterance.rate = playbackSpeed;
     if (onEnd) {
       utterance.onend = onEnd;
@@ -188,7 +178,7 @@ export default function ListeningPractice({
 
     const playLoop = () => {
       if (!isActive || !isPlaying || !autoSpeak || !currentCard) return;
-      
+
       speak(currentCard.q, () => {
         if (!isActive || !isPlaying || !autoSpeak) return;
         timerRef.current = setTimeout(() => {
@@ -211,19 +201,28 @@ export default function ListeningPractice({
     };
   }, [isPlaying, autoSpeak, currentCard, repeatDelay, speak]);
 
+  /** Flies the top card off screen; resolves when it's gone. */
+  const flyOut = async (action: CardAction) => {
+    const w = window.innerWidth;
+    await controls.start(
+      action === "skip"
+        ? { y: -Math.max(500, window.innerHeight), opacity: 0, transition: { duration: 0.28, ease: [0.4, 0, 1, 1] } }
+        : { x: (action === "know" ? 1 : -1) * (w + 200), opacity: 0, transition: { duration: 0.28, ease: [0.4, 0, 1, 1] } }
+    );
+    // The next card starts centred (it shares the drag value).
+    x.set(0);
+  };
+
   const handleGrade = async (action: "know" | "learning") => {
-    if (!currentCard || queue.length === 0) return;
-    
+    if (!currentCard || queue.length === 0 || busyRef.current) return;
+    busyRef.current = true;
+
     // Stop playing when moving to next
     window.speechSynthesis.cancel();
+    buzz(reducedMotion);
 
     // Animate out
-    await controls.start({
-      x: action === "know" ? 500 : -500,
-      opacity: 0,
-      rotate: action === "know" ? 20 : -20,
-      transition: { duration: 0.3 }
-    });
+    await flyOut(action);
 
     // Update state
     if (isTrackProgress) {
@@ -235,7 +234,7 @@ export default function ListeningPractice({
     }
 
     setHistory(prev => [...prev, { card: currentCard, action }]);
-    
+
     if (action === "learning" && isTrackProgress) {
       setQueue(prev => {
         const newQueue = [...prev];
@@ -249,16 +248,41 @@ export default function ListeningPractice({
 
     setIsFlipped(false);
     setShowHint(false);
-    controls.set({ x: 0, opacity: 1, rotate: 0 });
+    setCardKey((k) => k + 1);
+    busyRef.current = false;
+  };
+
+  /** Skip (Up key or button): the card goes to the back of the deck, ungraded. */
+  const handleSkip = async () => {
+    if (!currentCard || queue.length < 2 || busyRef.current) return;
+    busyRef.current = true;
+    window.speechSynthesis.cancel();
+    buzz(reducedMotion);
+    await flyOut("skip");
+    setHistory(prev => [...prev, { card: currentCard, action: "skip" }]);
+    setQueue(prev => [...prev.slice(1), prev[0]]);
+    setIsFlipped(false);
+    setShowHint(false);
+    setCardKey((k) => k + 1);
+    busyRef.current = false;
   };
 
   const handleUndo = () => {
-    if (history.length === 0) return;
-    
+    if (history.length === 0 || busyRef.current) return;
+
     window.speechSynthesis.cancel();
     const lastAction = history[history.length - 1];
     setHistory(prev => prev.slice(0, -1));
-    
+    setCardKey((k) => k + 1);
+
+    if (lastAction.action === "skip") {
+      // The skipped card is at the back: bring it to the front again.
+      setQueue(prev => (prev.length ? [prev[prev.length - 1], ...prev.slice(0, -1)] : prev));
+      setIsFlipped(false);
+      setShowHint(false);
+      return;
+    }
+
     if (isTrackProgress) {
       if (lastAction.action === "know") {
         setKnownCount(prev => Math.max(0, prev - 1));
@@ -271,35 +295,51 @@ export default function ListeningPractice({
         });
       }
     }
-    
+
     setQueue(prev => [lastAction.card, ...prev]);
     setIsFlipped(false);
     setShowHint(false);
   };
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      containerRef.current?.requestFullscreen().catch(err => {
-        console.error(`Error attempting to enable full-screen mode: ${err.message} (${err.name})`);
-      });
-    } else {
-      document.exitFullscreen();
-    }
+  const restartDeck = () => {
+    setQueue([...questions]);
+    setKnownCount(0);
+    setLearningCount(0);
+    setHistory([]);
+    setIsFlipped(false);
+    setCardKey((k) => k + 1);
   };
 
+  // Each card's outcome this run: "learning" if it was ever marked still learning.
+  const outcomes = new Map<ListeningQuestion, "know" | "learning">();
+  for (const entry of history) {
+    if (entry.action === "skip") continue;
+    const before = outcomes.get(entry.card);
+    outcomes.set(entry.card, before === "learning" ? "learning" : entry.action);
+  }
+  const missedCards = [...outcomes].filter(([, o]) => o === "learning").map(([card]) => card);
+  const gotItCount = outcomes.size - missedCards.length;
+
+  /** End of deck: go again with only the cards that needed practice. */
+  const practiseMissed = () => {
+    setQueue([...missedCards]);
+    setKnownCount(0);
+    setLearningCount(0);
+    setHistory([]);
+    setIsFlipped(false);
+    setCardKey((k) => k + 1);
+  };
+
+  // A new top card is fully visible and centred.
   useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
-    };
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
-  }, []);
+    controls.set({ opacity: 1, y: 0 });
+  }, [cardKey, controls]);
 
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (queue.length === 0) return;
-      
+      if (queue.length === 0 || isTypingTarget(e)) return;
+
       if (e.code === "Space") {
         e.preventDefault();
         setIsFlipped(prev => !prev);
@@ -307,6 +347,9 @@ export default function ListeningPractice({
         handleGrade("learning");
       } else if (e.code === "ArrowRight") {
         handleGrade("know");
+      } else if (e.code === "ArrowUp") {
+        e.preventDefault();
+        handleSkip();
       } else if ((e.ctrlKey || e.metaKey) && e.key === "z") {
         e.preventDefault();
         handleUndo();
@@ -315,16 +358,18 @@ export default function ListeningPractice({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queue, isFlipped, isTrackProgress, history]);
 
+  // Commit on distance OR a quick flick; otherwise spring back to the middle.
   const handleDragEnd = (event: MouseEvent | TouchEvent | PointerEvent, info: PanInfo) => {
-    const threshold = 100;
-    if (info.offset.x > threshold) {
+    const { offset, velocity } = info;
+    if (offset.x > SWIPE_DISTANCE || (velocity.x > SWIPE_VELOCITY && offset.x > 30)) {
       handleGrade("know");
-    } else if (info.offset.x < -threshold) {
+    } else if (offset.x < -SWIPE_DISTANCE || (velocity.x < -SWIPE_VELOCITY && offset.x < -30)) {
       handleGrade("learning");
     } else {
-      controls.start({ x: 0, opacity: 1, rotate: 0, transition: { type: "spring", stiffness: 300, damping: 20 } });
+      controls.start({ x: 0, y: 0, opacity: 1, transition: { type: "spring", stiffness: 420, damping: 30 } });
     }
   };
 
@@ -332,499 +377,439 @@ export default function ListeningPractice({
     // Don't flash "no data" while the saved selection is still being restored.
     if (!isSelectionReady) return null;
     return (
-      <div className={`min-h-screen pt-20 transition-colors duration-300 ${"bg-background text-foreground"}`}>
-        <div className="container mx-auto px-4 max-w-4xl py-8">
-          <Button onClick={onBack} variant="ghost" className="mb-6">
-            <ArrowLeft className="w-4 h-4 mr-2" /> {t("common.back")}
-          </Button>
-          <div className="text-center py-12">
-            <h2 className="text-2xl font-bold mb-4">{t("listeningPractice.emptyTitle")}</h2>
-            <p className="text-gray-500 mb-6">{t("listeningPractice.emptyBody")}</p>
-            <Button onClick={onBack}>{t("listeningPractice.returnToDashboard")}</Button>
-          </div>
+      <div className="flex min-h-screen items-center justify-center bg-background p-4 text-foreground">
+        <div className="max-w-sm text-center">
+          <span className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl bg-purple-500/10 text-purple-600 dark:text-purple-400">
+            <Volume2 className="size-7" aria-hidden="true" />
+          </span>
+          <h2 className="mb-2 text-xl font-bold">{t("listeningPractice.emptyTitle")}</h2>
+          <p className="mb-6 text-muted-foreground">{t("listeningPractice.emptyBody")}</p>
+          <Button onClick={onBack} className="h-11 rounded-full px-6">{t("listeningPractice.returnToDashboard")}</Button>
         </div>
       </div>
     );
   }
 
-  // Progress logic
+  // Progress: share of the deck marked as known.
   const originalLength = questions.length;
-  // Progress is based on known cards. Wait, if we shuffle or reset, we should track how many are known vs total.
-  // We can just calculate percentage based on (knownCount + (originalLength - queue.length - knownCount))
-  // A simpler way is: (total answered) / total * 100
-  const answeredCount = originalLength - queue.length;
-  // Wait, if learningCount increases, queue length doesn't change! 
-  // Let's use (knownCount + learningCount) as the total actions, but it could exceed originalLength.
-  // Actually, standard progress is `(originalLength - queue.length + knownCount) / (originalLength) `? No.
-  // Let's just say progress = knownCount / originalLength * 100
   const progressPercentage = (knownCount / originalLength) * 100;
+
+  const dragOverlays = (
+    <>
+      {/* Live feedback while dragging: a tint plus a stamp in the corner. */}
+      <m.div
+        className="pointer-events-none absolute inset-0 z-50 rounded-3xl bg-emerald-500/15"
+        style={{ opacity: knowOpacity }}
+        aria-hidden="true"
+      >
+        <span className="absolute top-5 left-5 flex -rotate-12 items-center gap-1.5 rounded-xl border-4 border-emerald-500 bg-card/90 px-3 py-1.5 text-xl font-black text-emerald-600 dark:text-emerald-400">
+          <Check className="size-6" strokeWidth={3} /> {t("listeningPractice.know")}
+        </span>
+      </m.div>
+      <m.div
+        className="pointer-events-none absolute inset-0 z-50 rounded-3xl bg-orange-500/15"
+        style={{ opacity: learningOpacity }}
+        aria-hidden="true"
+      >
+        <span className="absolute top-5 right-5 flex rotate-12 items-center gap-1.5 rounded-xl border-4 border-orange-500 bg-card/90 px-3 py-1.5 text-xl font-black text-orange-600 dark:text-orange-400">
+          <RotateCcw className="size-6" strokeWidth={3} /> {t("listeningPractice.stillLearning")}
+        </span>
+      </m.div>
+    </>
+  );
+
+  const imageBlock = (src: string, className: string) => (
+    <div className="relative mb-4 flex w-full shrink-0 justify-center">
+      <img
+        draggable={false}
+        src={src}
+        alt={t("listeningPractice.imageAlt")}
+        className={`w-auto max-w-full rounded-2xl border object-contain shadow-sm select-none ${className}`}
+      />
+      <Button
+        variant="secondary"
+        size="icon"
+        className="absolute top-2 right-2 rounded-full border-0 bg-black/55 text-white hover:bg-black/70"
+        onClick={(e) => { e.stopPropagation(); setFullscreenImageSrc(src); }}
+        aria-label={t("listeningPractice.viewImage")}
+      >
+        <Maximize2 className="size-4" aria-hidden="true" />
+      </Button>
+    </div>
+  );
+
+  const menu = (
+    <>
+      <DropdownMenuCheckboxItem checked={isShuffled} onCheckedChange={() => setIsShuffled(!isShuffled)}>
+        <Shuffle aria-hidden="true" /> {t("listeningPractice.shuffle")}
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuCheckboxItem checked={isTrackProgress} onCheckedChange={(v) => setIsTrackProgress(!!v)}>
+        <Check aria-hidden="true" /> {t("listeningPractice.trackProgress")}
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+        <Settings aria-hidden="true" /> {t("listeningPractice.settings")}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={handleUndo} disabled={history.length === 0}>
+        <Undo2 aria-hidden="true" /> {t("listeningPractice.undo")}
+      </DropdownMenuItem>
+      <DropdownMenuItem onSelect={restartDeck}>
+        <RotateCcw aria-hidden="true" /> {t("listeningPractice.reviewAgain")}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem onSelect={onBack}>
+        <ArrowLeft aria-hidden="true" /> {t("practice.exit")}
+      </DropdownMenuItem>
+    </>
+  );
+
+  const topBar = (
+    <StudyTopBar
+      onBack={onBack}
+      title={currentSet?.name || t("listeningPractice.title")}
+      subtitle={t("listeningPractice.remaining", { count: queue.length })}
+      progress={{
+        value: progressPercentage / 100,
+        label: `${knownCount} / ${originalLength}`,
+        ariaLabel: t("listeningPractice.percentKnown", { percent: Math.round(progressPercentage) }),
+      }}
+      extra={
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-10 shrink-0 rounded-full"
+          onClick={handleUndo}
+          disabled={history.length === 0}
+          aria-label={t("listeningPractice.undo")}
+          title={t("listeningPractice.undo")}
+        >
+          <Undo2 className="size-5" aria-hidden="true" />
+        </Button>
+      }
+      menu={menu}
+    />
+  );
+
+  const bottomBar = queue.length > 0 ? (
+    <StudyBottomBar>
+      <Button
+        variant="outline"
+        onClick={() => handleGrade("learning")}
+        className="h-14 min-w-0 flex-1 gap-1.5 rounded-2xl border-2 border-orange-300 px-2 text-sm font-bold sm:text-base text-orange-700 hover:bg-orange-50 dark:border-orange-500/50 dark:text-orange-300 dark:hover:bg-orange-500/10"
+      >
+        <RotateCcw className="size-5" aria-hidden="true" /> <span className="truncate">{t("listeningPractice.stillLearning")}</span>
+      </Button>
+      <Button
+        variant="outline"
+        size="icon"
+        onClick={handleSkip}
+        disabled={queue.length < 2}
+        className="size-14 shrink-0 rounded-2xl"
+        aria-label={t("listeningPractice.skip")}
+        title={t("listeningPractice.skip")}
+      >
+        <SkipForward className="size-5" aria-hidden="true" />
+      </Button>
+      <Button
+        onClick={() => handleGrade("know")}
+        className="h-14 min-w-0 flex-1 gap-1.5 rounded-2xl bg-emerald-600 px-2 text-sm font-bold sm:text-base text-white hover:bg-emerald-700"
+      >
+        <Check className="size-5" aria-hidden="true" /> <span className="truncate">{t("listeningPractice.know")}</span>
+      </Button>
+    </StudyBottomBar>
+  ) : undefined;
 
   return (
     <LazyMotion features={loadMotionFeatures} strict>
     <MotionConfig reducedMotion="user">
-    <div 
-      ref={containerRef}
-      className={`fixed inset-0 z-[100] flex flex-col transition-colors duration-300 overflow-y-auto ${"bg-gray-50 dark:bg-slate-900"} ${isFullscreen ? "p-0" : "pt-4 md:pt-8"}`}
-    >
-
-
-      {/* Main Content Area */}
-      <div className="flex-1 shrink-0 container mx-auto px-4 max-w-5xl py-6 flex flex-col relative min-h-full">
-        
-        {/* Settings Bar & Back Button */}
-        <div className="flex items-center justify-between mb-6">
-          {!isFullscreen ? (
-            <Button onClick={onBack} variant="ghost" className={"text-gray-600 hover:text-gray-900 hover:bg-gray-200 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800"}>
-              <ArrowLeft className="w-4 h-4 mr-2" /> {t("common.back")}
-            </Button>
-          ) : <div />}
-          
-          <div className="flex items-center gap-4">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsShuffled(!isShuffled)}
-              className={isShuffled ? "bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:border-purple-800" : ("dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300")}
-            >
-              <Shuffle className="w-4 h-4 mr-2" />
-              {isShuffled ? t("practice.shuffled") : t("listeningPractice.shuffle")}
-            </Button>
-            
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className={"dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"}>
-                  <Settings className="w-4 h-4 mr-2" />
-                  {t("listeningPractice.settings")}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className={`w-56 p-2 z-[110] ${"dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"}`}>
-                <div className="mb-2 px-2 pb-2 border-b border-gray-200 dark:border-slate-700">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold">{t("listeningPractice.speed")}</span>
-                    <span className="text-sm font-medium">{playbackSpeed.toFixed(1)}x</span>
-                  </div>
-                  <div className="px-1 py-2">
-                    <input
-                      type="range"
-                      min="0.5"
-                      max="2"
-                      step="0.1"
-                      value={playbackSpeed}
-                      onChange={(e) => setPlaybackSpeed(parseFloat(e.target.value))}
-                      className="w-full accent-purple-600 cursor-pointer h-2 bg-gray-200 rounded-lg appearance-none dark:bg-slate-700"
-                    />
-                  </div>
-                </div>
-                
-                <div className="mb-2 px-2 py-2 border-b border-gray-200 dark:border-slate-700">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold">{t("listeningPractice.autoSpeak")}</span>
-                    <Switch checked={autoSpeak} onCheckedChange={setAutoSpeak} />
-                  </div>
-                  {autoSpeak && (
-                    <div className="flex items-center justify-between text-sm">
-                      <span>{t("listeningPractice.delay")}</span>
-                      <div className="flex items-center gap-2">
-                        <Button variant="outline" size="icon" className="h-6 w-6" onClick={() => setRepeatDelay(Math.max(1, repeatDelay - 1))}>-</Button>
-                        <span className="w-4 text-center">{repeatDelay}</span>
-                        <Button variant="outline" size="icon" className="h-6 w-6" onClick={() => setRepeatDelay(Math.min(20, repeatDelay + 1))}>+</Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </div>
-
-        {/* Progress bar */}
-        <div className="mb-6">
-          <div className="flex justify-between text-sm mb-2 font-medium">
-            <span className={"text-muted-foreground"}>
-              {t("listeningPractice.remaining", { count: queue.length })}
-            </span>
-            <span className={"text-blue-600 dark:text-blue-400"}>{t("listeningPractice.percentKnown", { percent: Math.round(progressPercentage) })}</span>
-          </div>
-          <div className={`h-2 rounded-full overflow-hidden ${"bg-gray-200 dark:bg-slate-800"}`}>
-            <div 
-              className="h-full bg-purple-600 transition-all duration-300 ease-out"
-              style={{ width: `${progressPercentage}%` }}
-            ></div>
-          </div>
-        </div>
-
-        {/* Top Controls */}
-        <div className="flex justify-end items-center gap-2 w-full max-w-3xl mx-auto mb-2">
-          <Button variant="ghost" size="icon" onClick={handleUndo} disabled={history.length === 0} title={t("listeningPractice.undo")} className={"text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-white"}>
-            <RotateCcw className="w-5 h-5" />
-          </Button>
-        </div>
-
-        {/* Score Counters (Quizlet style) */}
-        <div className="flex justify-between items-center w-full max-w-3xl mx-auto mb-4 px-2">
-          {/* Still learning (Left) */}
-          <m.div 
-            key={`learning-${learningCount}`}
-            initial={{ scale: 1.1 }}
-            animate={{ scale: 1 }}
-            className="flex items-center gap-3 font-bold text-lg"
-          >
-            <div className={`flex items-center justify-center min-w-[2.5rem] h-10 px-3 rounded-full border-2 ${"border-orange-500 text-orange-600 dark:border-orange-500 dark:text-orange-400"}`}>
-              {learningCount}
-            </div>
-            <span className={"text-orange-600 dark:text-orange-400"}>{t("listeningPractice.stillLearning")}</span>
-          </m.div>
-
-          {/* Known (Right) */}
-          <m.div 
-            key={`known-${knownCount}`}
-            initial={{ scale: 1.1 }}
-            animate={{ scale: 1 }}
-            className="flex items-center gap-3 font-bold text-lg"
-          >
-            <span className={"text-emerald-600 dark:text-emerald-400"}>{t("listeningPractice.know")}</span>
-            <div className={`flex items-center justify-center min-w-[2.5rem] h-10 px-3 rounded-full border-2 ${"border-emerald-500 text-emerald-600 dark:border-emerald-500 dark:text-emerald-400"}`}>
-              {knownCount}
-            </div>
-          </m.div>
+    <StudyScreen topBar={topBar}>
+      <StudyBody wide bottomBar={bottomBar}>
+        {/* Counters */}
+        <div className="mb-4 flex items-center justify-between gap-3 text-sm font-semibold">
+          <m.span key={`learning-${learningCount}`} initial={{ scale: 1.1 }} animate={{ scale: 1 }} className="flex items-center gap-2 text-orange-700 dark:text-orange-300">
+            <span className="flex h-8 min-w-8 items-center justify-center rounded-full border-2 border-orange-500 px-2 tabular-nums">{learningCount}</span>
+            {t("listeningPractice.stillLearning")}
+          </m.span>
+          <m.span key={`known-${knownCount}`} initial={{ scale: 1.1 }} animate={{ scale: 1 }} className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+            {t("listeningPractice.know")}
+            <span className="flex h-8 min-w-8 items-center justify-center rounded-full border-2 border-emerald-500 px-2 tabular-nums">{knownCount}</span>
+          </m.span>
         </div>
 
         {/* 3D Flashcard Container */}
-        <div className="shrink-0 flex flex-col items-center justify-center relative perspective-1000 mb-8 w-full min-h-[400px]">
-          <AnimatePresence mode="wait">
+        <div className="perspective-1000 relative flex w-full flex-col items-center justify-center pb-5">
             {queue.length > 0 ? (
+              <>
+              {/* The next cards peek out under the top one (only these few are rendered). */}
+              {queue.slice(1, 3).map((card, i) => (
+                <div
+                  key={`stack-${i}`}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 rounded-3xl border-2 bg-card shadow-sm"
+                  style={{
+                    bottom: "1.25rem",
+                    transform: `translateY(${(i + 1) * 9}px) scale(${1 - (i + 1) * 0.05})`,
+                    transformOrigin: "bottom center",
+                    opacity: 1 - (i + 1) * 0.25,
+                    zIndex: -1 - i,
+                  }}
+                />
+              ))}
               <m.div
-                key={currentCard?.q || "empty"}
+                key={cardKey}
                 drag="x"
                 dragConstraints={{ left: 0, right: 0 }}
                 dragElastic={1}
                 dragDirectionLock={true}
+                dragSnapToOrigin={false}
                 onDragEnd={handleDragEnd}
                 animate={controls}
-                className={`w-full max-w-3xl relative cursor-pointer group min-h-[400px] sm:min-h-[450px] md:min-h-[500px]`}
+                whileTap={{ scale: 0.99 }}
+                className={`group relative w-full cursor-grab touch-pan-y active:cursor-grabbing ${FACE_MIN_H}`}
                 onClick={() => !isFlipped && setIsFlipped(true)}
-                style={{ x, transformStyle: "preserve-3d" }}
+                style={{ x, rotate, transformStyle: "preserve-3d" }}
               >
                 {/* Flipping wrapper */}
                 <m.div
-                  className={`w-full relative`}
+                  className="relative w-full"
                   initial={false}
                   animate={{ rotateY: isFlipped ? 180 : 0 }}
                   transition={{ duration: 0.6, type: "spring", stiffness: 260, damping: 20 }}
                   style={{ transformStyle: "preserve-3d" }}
                 >
-                  
-                  {/* FRONT FACE (Merged UI) */}
-                  <m.div 
-                    className={`w-full backface-hidden rounded-3xl p-6 md:p-10 flex flex-col border-2 ${
-                      !isFlipped ? 'relative min-h-[400px] sm:min-h-[450px] md:min-h-[500px]' : 'absolute inset-0 overflow-hidden'
-                    } ${
-                      "bg-card"
+
+                  {/* FRONT FACE */}
+                  <m.div
+                    className={`backface-hidden flex w-full flex-col rounded-3xl border-2 bg-card p-5 md:p-8 ${
+                      !isFlipped ? `relative ${FACE_MIN_H}` : 'absolute inset-0 overflow-hidden'
                     }`}
                     style={{ backfaceVisibility: "hidden", borderColor, boxShadow }}
                   >
-                    {/* Drag Overlays */}
-                    <m.div 
-                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${"bg-card"}`}
-                      style={{ opacity: knowOpacity }}
-                    >
-                      <span className="text-6xl md:text-8xl font-black text-emerald-500 drop-shadow-md tracking-tighter">{t("listeningPractice.know")}</span>
-                    </m.div>
-                    <m.div 
-                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${"bg-card"}`}
-                      style={{ opacity: learningOpacity }}
-                    >
-                      <span className="text-5xl md:text-7xl font-black text-orange-500 drop-shadow-md tracking-tighter text-center leading-tight">{rich(t("listeningPractice.stillLearningOverlay"), { br: <br /> })}</span>
-                    </m.div>
-                    <div className="flex justify-between items-start mb-4">
+                    {dragOverlays}
+                    <div className="mb-2 flex items-start justify-between">
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={(e) => { e.stopPropagation(); setShowHint(!showHint); }}
-                        className={"text-yellow-600 hover:bg-yellow-50 dark:text-yellow-500 dark:hover:bg-yellow-500/10"}
+                        aria-pressed={showHint}
+                        className="rounded-full text-amber-700 hover:bg-amber-50 dark:text-amber-400 dark:hover:bg-amber-500/10"
                       >
-                        <Lightbulb className="w-4 h-4 mr-2" />
+                        <Lightbulb className="size-4" aria-hidden="true" />
                         {t("listeningPractice.hint")}
                       </Button>
+                      <span className="pt-2 text-xs font-medium text-muted-foreground">{t("listeningPractice.tapToFlip")}</span>
                     </div>
 
-                    <div className={`flex flex-col items-center text-center px-2 w-full mb-6 ${currentCard?.imageUrl ? 'justify-start' : 'flex-1 justify-center'}`}>
-                      <div className="w-full py-4 flex flex-col items-center shrink-0">
-                        {currentCard?.imageUrl && (
-                          <div className="mb-4 w-full flex justify-center relative group/image shrink-0">
-                            <img draggable={false} src={currentCard.imageUrl} alt={t("listeningPractice.imageAlt")} className="max-w-full rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 select-none" style={{ maxHeight: '60vh' }} />
-                            <Button 
-                              variant="secondary" 
-                              size="icon" 
-                              className="absolute top-2 right-2 md:opacity-0 md:group-hover/image:opacity-100 transition-opacity rounded-full bg-black/50 hover:bg-black/70 text-white border-0"
-                              onClick={(e) => { e.stopPropagation(); setFullscreenImageSrc(currentCard.imageUrl!); }}
-                            >
-                              <Maximize2 className="w-4 h-4" />
-                            </Button>
-                          </div>
-                        )}
-                        <h1 className={`font-bold break-words w-full text-center whitespace-pre-wrap text-2xl sm:text-3xl md:text-4xl ${"text-foreground"} shrink-0`}>
+                    <div className={`flex w-full flex-col items-center text-center ${currentCard?.imageUrl ? 'justify-start' : 'flex-1 justify-center'}`}>
+                      <div className="flex w-full shrink-0 flex-col items-center py-2">
+                        {currentCard?.imageUrl && imageBlock(currentCard.imageUrl, "max-h-[32vh] md:max-h-[40vh]")}
+                        <h1 className="w-full shrink-0 text-center text-3xl font-bold break-words whitespace-pre-wrap text-foreground md:text-4xl">
                           <SafeHtml html={currentCard?.q || ""} />
                         </h1>
-                        
+
                         {showHint && (
-                          <m.div 
+                          <m.div
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
-                            className={`mt-6 mx-auto p-4 rounded-xl text-sm max-w-sm shrink-0 ${"bg-gray-100 text-gray-600 dark:bg-slate-700 dark:text-slate-300"}`}
+                            className="mx-auto mt-5 max-w-sm shrink-0 rounded-2xl bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-100"
                           >
                             {currentCard?.a ? t("listeningPractice.hintText", { text: currentCard.a.substring(0, Math.max(3, Math.floor(currentCard.a.length / 3))) }) : t("listeningPractice.hintFallback")}
                           </m.div>
                         )}
                       </div>
                     </div>
-                    
-                    <div className="flex items-center justify-center gap-6 mt-auto">
-                      <Button 
+
+                    <div className="mt-auto flex items-center justify-center gap-4 pt-5">
+                      <Button
                         onClick={handleManualSpeak}
-                        variant="outline"
                         size="lg"
-                        className={`rounded-full w-16 h-16 ${"border-purple-200 text-purple-600 hover:bg-purple-50 dark:border-purple-500/30 dark:text-purple-400 dark:hover:bg-purple-500/20"}`}
+                        aria-label={t("listeningPractice.playAudio")}
+                        className="size-16 rounded-full bg-purple-600 text-white shadow-lg shadow-purple-600/25 hover:bg-purple-700"
                       >
-                        <Volume2 className="w-8 h-8" />
+                        <Volume2 className="size-8" aria-hidden="true" />
                       </Button>
-                      
+
                       {autoSpeak && (
                         <Button
                           onClick={togglePlayPause}
-                          className={`rounded-full w-20 h-20 shadow-lg ${isPlaying ? "bg-red-500 hover:bg-red-600" : "bg-purple-600 hover:bg-purple-700"} text-white`}
+                          aria-label={isPlaying ? t("listeningPractice.pauseAuto") : t("listeningPractice.startAuto")}
+                          className={`size-16 rounded-full text-white shadow-lg ${isPlaying ? "bg-red-500 hover:bg-red-600" : "bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600"}`}
                         >
-                          {isPlaying ? <Pause className="w-10 h-10" /> : <Play className="w-10 h-10 ml-1" />}
+                          {isPlaying ? <Pause className="size-8" aria-hidden="true" /> : <Play className="ml-1 size-8" aria-hidden="true" />}
                         </Button>
                       )}
                     </div>
 
                     {autoSpeak && isPlaying && (
-                      <div className={`mt-6 text-sm flex items-center justify-center gap-2 ${"text-purple-600 dark:text-purple-400"} animate-pulse`}>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
+                      <div className="mt-4 flex items-center justify-center gap-2 text-sm text-purple-700 motion-safe:animate-pulse dark:text-purple-300">
+                        <RefreshCw className="size-4 motion-safe:animate-spin" aria-hidden="true" />
                         {t("listeningPractice.autoRepeating", { seconds: repeatDelay })}
                       </div>
                     )}
-                    
+
                   </m.div>
 
                   {/* BACK FACE */}
-                  <m.div 
-                    className={`w-full backface-hidden rounded-3xl p-8 flex flex-col border-2 ${
-                      isFlipped ? 'relative min-h-[400px] sm:min-h-[450px] md:min-h-[500px]' : 'absolute inset-0 overflow-hidden'
-                    } ${
-                      "bg-card"
+                  <m.div
+                    className={`backface-hidden flex w-full flex-col rounded-3xl border-2 bg-card p-5 md:p-8 ${
+                      isFlipped ? `relative ${FACE_MIN_H}` : 'absolute inset-0 overflow-hidden'
                     }`}
-                    style={{ 
-                      backfaceVisibility: "hidden", 
+                    style={{
+                      backfaceVisibility: "hidden",
                       transform: "rotateY(180deg)",
-                      borderColor, 
-                      boxShadow 
+                      borderColor,
+                      boxShadow
                     }}
                     onClick={() => setIsFlipped(false)}
                   >
-                    {/* Drag Overlays */}
-                    <m.div 
-                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${"bg-card"}`}
-                      style={{ opacity: knowOpacity }}
-                    >
-                      <span className="text-6xl md:text-8xl font-black text-emerald-500 drop-shadow-md tracking-tighter">{t("listeningPractice.know")}</span>
-                    </m.div>
-                    <m.div 
-                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${"bg-card"}`}
-                      style={{ opacity: learningOpacity }}
-                    >
-                      <span className="text-5xl md:text-7xl font-black text-orange-500 drop-shadow-md tracking-tighter text-center leading-tight">{rich(t("listeningPractice.stillLearningOverlay"), { br: <br /> })}</span>
-                    </m.div>
-                    <div className="text-center opacity-50 text-sm mb-4 shrink-0">{t("listeningPractice.answer")}</div>
-                    <div className={`flex-1 flex flex-col items-center text-center overflow-y-auto w-full ${currentCard?.imageUrl ? 'justify-start' : 'justify-center'}`}>
-                      <div className="w-full py-4 flex flex-col items-center shrink-0">
-                        {currentCard?.imageUrl && (
-                          <div className="mb-4 w-full flex justify-center max-h-48 md:max-h-56 relative group/image shrink-0">
-                            <img draggable={false} src={currentCard.imageUrl} alt={t("listeningPractice.imageAlt")} className="max-w-full max-h-full object-contain rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 select-none" />
-                            <Button 
-                              variant="secondary" 
-                              size="icon" 
-                              className="absolute top-2 right-2 md:group-hover/image:opacity-100 md:opacity-0 transition-opacity rounded-full bg-black/50 hover:bg-black/70 text-white border-0"
-                              onClick={(e) => { e.stopPropagation(); setFullscreenImageSrc(currentCard.imageUrl!); }}
-                            >
-                              <Maximize2 className="w-4 h-4" />
-                            </Button>
-                          </div>
-                        )}
-                        <div className={`text-xl font-medium break-words w-full whitespace-pre-wrap ${currentCard?.a && currentCard.a.length > 150 ? 'line-clamp-5' : ''} ${currentCard?.a ? ("text-foreground") : `italic ${"text-muted-foreground"}`} shrink-0`}>
+                    {dragOverlays}
+                    <div className="mb-2 shrink-0 text-center text-xs font-semibold text-muted-foreground">{t("listeningPractice.answer")}</div>
+                    <div className={`flex w-full flex-1 flex-col items-center overflow-y-auto text-center ${currentCard?.imageUrl ? 'justify-start' : 'justify-center'}`}>
+                      <div className="flex w-full shrink-0 flex-col items-center py-2">
+                        {currentCard?.imageUrl && imageBlock(currentCard.imageUrl, "max-h-40 md:max-h-56")}
+                        <div className={`w-full shrink-0 text-xl font-medium break-words whitespace-pre-wrap ${currentCard?.a && currentCard.a.length > 150 ? 'line-clamp-5' : ''} ${currentCard?.a ? "text-foreground" : "text-muted-foreground italic"}`}>
                           {currentCard?.a ? <SafeHtml html={currentCard.a} /> : t("listeningPractice.noAnswer")}
                         </div>
                         {currentCard?.a && currentCard.a.length > 150 && (
-                          <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setExpandedText({ title: t("listeningPractice.answer"), content: currentCard.a ?? "" }); }} className={`mt-2 ${"text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"} shrink-0`}>
-                            <Maximize2 className="w-3 h-3 mr-1" /> {t("listeningPractice.readMore")}
+                          <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setExpandedText({ title: t("listeningPractice.answer"), content: currentCard.a ?? "" }); }} className="mt-2 shrink-0 text-primary">
+                            <Maximize2 className="mr-1 size-3" aria-hidden="true" /> {t("listeningPractice.readMore")}
                           </Button>
                         )}
-                        {(currentCard?.easy || currentCard?.keywords || currentCard?.memory) && (
-                          <div className={`w-full text-left space-y-3 mt-6 p-4 rounded-xl border ${"bg-slate-50 border-slate-200 dark:bg-slate-900/50 dark:border-slate-700/50"}`}>
-                            {currentCard?.easy && (
-                              <div className="space-y-1">
-                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-emerald-600 dark:text-emerald-400"}`}>
-                                  <span>🟢</span> {t("practice.tipEasy")}
-                                </div>
-                                <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.easy} />
-                              </div>
-                            )}
-                            {currentCard?.keywords && (
-                              <div className="space-y-1">
-                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-amber-600 dark:text-amber-400"}`}>
-                                  <span>🔑</span> {t("practice.tipKeywords")}
-                                </div>
-                                <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.keywords} />
-                              </div>
-                            )}
-                            {currentCard?.memory && (
-                              <div className="space-y-1">
-                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-blue-600 dark:text-blue-400"}`}>
-                                  <span>🧠</span> {t("practice.tipMemory")}
-                                </div>
-                                <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.memory} />
-                              </div>
-                            )}
+                        {hasStudyTips(currentCard) && (
+                          <div className="mt-5 w-full rounded-2xl border bg-secondary/40 p-4 text-left text-sm">
+                            <StudyTips easy={currentCard.easy} keywords={currentCard.keywords} memory={currentCard.memory} />
                           </div>
                         )}
                       </div>
                     </div>
-                    <div className="mt-auto text-center text-sm font-medium opacity-50 flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
-                      <span className="flex items-center gap-1">{rich(t("listeningPractice.swipeLearning"), { arrow: <ArrowLeft className="w-3 h-3"/> })}</span>
-                      <span className="flex items-center gap-1">{rich(t("listeningPractice.swipeKnow"), { arrow: <ArrowLeft className="w-3 h-3 rotate-180"/> })}</span>
+                    <div className="mt-auto flex flex-col items-center justify-center gap-2 pt-4 text-center text-xs font-medium text-muted-foreground sm:flex-row sm:gap-4">
+                      <span className="flex items-center gap-1">{rich(t("listeningPractice.swipeLearning"), { arrow: <ArrowLeft className="size-3"/> })}</span>
+                      <span className="flex items-center gap-1">{rich(t("listeningPractice.swipeKnow"), { arrow: <ArrowLeft className="size-3 rotate-180"/> })}</span>
                     </div>
                   </m.div>
 
                 </m.div>
               </m.div>
+              </>
             ) : (
-              <m.div 
-                initial={{ opacity: 0, scale: 0.9 }}
+              <m.div
+                initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
-                className={`w-full max-w-lg p-12 rounded-3xl text-center shadow-2xl border flex flex-col items-center ${
-                  "bg-white border-gray-200 dark:bg-slate-800 dark:border-slate-700"
-                }`}
+                className="flex w-full max-w-lg flex-col items-center rounded-3xl border bg-card p-6 text-center shadow-sm md:p-10"
               >
-                <div className="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center mb-6">
-                  <Check className="w-10 h-10 text-green-500" />
+                <div className="study-pop mb-4 flex size-16 items-center justify-center rounded-full bg-emerald-500/15">
+                  <Trophy className="size-8 text-emerald-600" aria-hidden="true" />
                 </div>
-                <h2 className={`text-3xl font-bold mb-4 ${"text-foreground"}`}>{t("listeningPractice.sessionComplete")}</h2>
-                <p className={`mb-8 ${"text-muted-foreground"}`}>{t("listeningPractice.sessionCompleteBody")}</p>
-                <Button 
-                  onClick={() => {
-                    sessionStartRef.current = Date.now();
-                    attemptSavedRef.current = false;
-                    setQueue([...questions]);
-                    setKnownCount(0);
-                    setLearningCount(0);
-                    setHistory([]);
-                  }} 
-                  className="w-full bg-blue-600 hover:bg-blue-700 text-white py-6 text-lg rounded-xl"
-                >
-                  {t("listeningPractice.reviewAgain")}
-                </Button>
+                <h2 className="mb-1 text-2xl font-bold text-foreground">{t("listeningPractice.sessionComplete")}</h2>
+                <p className="mb-5 text-sm text-muted-foreground">{t("listeningPractice.sessionCompleteBody")}</p>
+                <div className="mb-6 grid w-full grid-cols-2 gap-2">
+                  <div className="rounded-2xl bg-emerald-500/10 p-3">
+                    <p className="text-2xl font-bold text-emerald-700 tabular-nums dark:text-emerald-300">{gotItCount}</p>
+                    <p className="text-xs font-medium text-emerald-800 dark:text-emerald-200">{t("listeningPractice.know")}</p>
+                  </div>
+                  <div className="rounded-2xl bg-orange-500/10 p-3">
+                    <p className="text-2xl font-bold text-orange-700 tabular-nums dark:text-orange-300">{missedCards.length}</p>
+                    <p className="text-xs font-medium text-orange-800 dark:text-orange-200">{t("listeningPractice.stillLearning")}</p>
+                  </div>
+                </div>
+                <div className="grid w-full gap-2">
+                  {missedCards.length > 0 && (
+                    <Button onClick={practiseMissed} className="h-12 w-full rounded-xl bg-orange-600 text-base text-white hover:bg-orange-700">
+                      <RotateCcw className="size-4" aria-hidden="true" /> {t("listeningPractice.practiseMissed", { count: missedCards.length })}
+                    </Button>
+                  )}
+                  <Button onClick={restartDeck} variant={missedCards.length > 0 ? "outline" : "default"} className="h-12 w-full rounded-xl text-base">
+                    {t("listeningPractice.restart")}
+                  </Button>
+                </div>
               </m.div>
             )}
-          </AnimatePresence>
         </div>
 
-        {/* Footer Actions */}
-        <div className="mt-auto pb-6">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-6 max-w-2xl mx-auto w-full">
-            <div className="flex items-center gap-3 w-full justify-center">
-              <Button
-                variant="outline"
-                size="lg"
-                disabled={queue.length === 0}
-                onClick={() => handleGrade("learning")}
-                className={`flex-1 max-w-[200px] h-16 rounded-2xl text-lg font-bold border-2 transition-all ${
-                  "border-orange-200 text-orange-600 hover:bg-orange-50 dark:border-orange-500/50 dark:text-orange-400 dark:hover:bg-orange-500/10 dark:hover:border-orange-500"
-                }`}
-              >
-                <X className="w-6 h-6 mr-2" /> {t("listeningPractice.stillLearning")}
-              </Button>
-              
-              <Button
-                size="lg"
-                disabled={queue.length === 0}
-                onClick={() => handleGrade("know")}
-                className={`flex-1 max-w-[200px] h-16 rounded-2xl text-lg font-bold transition-all bg-green-500 hover:bg-green-600 text-white shadow-lg shadow-green-500/20`}
-              >
-                <Check className="w-6 h-6 mr-2" /> {t("listeningPractice.know")}
-              </Button>
+        <p className="mt-3 hidden items-center justify-center gap-2 text-xs text-muted-foreground md:flex">
+          <Keyboard className="size-4" aria-hidden="true" /> {t("listeningPractice.keysHintFull")}
+        </p>
+      </StudyBody>
+
+      {/* Audio settings */}
+      <Drawer open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <DrawerContent className="pb-[env(safe-area-inset-bottom)]">
+          <div className="mx-auto w-full max-w-md">
+            <DrawerHeader className="text-left">
+              <DrawerTitle>{t("listeningPractice.settings")}</DrawerTitle>
+              <DrawerDescription>{t("listeningPractice.settingsHint")}</DrawerDescription>
+            </DrawerHeader>
+            <div className="space-y-5 px-4 pb-6">
+              <div>
+                <div className="mb-2 flex items-center justify-between text-sm">
+                  <label htmlFor="listening-speed" className="font-semibold">{t("listeningPractice.speed")}</label>
+                  <span className="font-medium tabular-nums">{playbackSpeed.toFixed(1)}x</span>
+                </div>
+                <input
+                  id="listening-speed"
+                  type="range"
+                  min="0.5"
+                  max="2"
+                  step="0.1"
+                  value={playbackSpeed}
+                  onChange={(e) => setPlaybackSpeed(parseFloat(e.target.value))}
+                  className="h-2 w-full cursor-pointer accent-purple-600"
+                />
+              </div>
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <label htmlFor="listening-auto" className="text-sm font-semibold">{t("listeningPractice.autoSpeak")}</label>
+                <Switch id="listening-auto" checked={autoSpeak} onCheckedChange={setAutoSpeak} />
+              </div>
+              {autoSpeak && (
+                <div className="flex items-center justify-between gap-3 text-sm">
+                  <span className="font-semibold">{t("listeningPractice.delay")}</span>
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" size="icon" className="size-11 rounded-xl" onClick={() => setRepeatDelay(Math.max(1, repeatDelay - 1))} aria-label={t("listeningPractice.delayLess")}>
+                      <Minus className="size-4" aria-hidden="true" />
+                    </Button>
+                    <span className="w-6 text-center font-bold tabular-nums">{repeatDelay}</span>
+                    <Button variant="outline" size="icon" className="size-11 rounded-xl" onClick={() => setRepeatDelay(Math.min(20, repeatDelay + 1))} aria-label={t("listeningPractice.delayMore")}>
+                      <Plus className="size-4" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <label htmlFor="track-progress" className="text-sm font-semibold">{t("listeningPractice.trackProgress")}</label>
+                <Switch id="track-progress" checked={isTrackProgress} onCheckedChange={setIsTrackProgress} />
+              </div>
             </div>
           </div>
-          
-          <div className="flex justify-center items-center gap-6 mt-8">
-             <div className="flex items-center gap-2">
-                <Switch 
-                  id="track-progress" 
-                  checked={isTrackProgress}
-                  onCheckedChange={setIsTrackProgress}
-                />
-                <label htmlFor="track-progress" className={`text-sm ${"text-muted-foreground"}`}>
-                  {t("listeningPractice.trackProgress")}
-                </label>
-             </div>
-             <div className={`text-xs flex items-center gap-2 opacity-50 ${"text-muted-foreground"}`}>
-               <Keyboard className="w-4 h-4" /> {t("listeningPractice.keysHint")}
-             </div>
-          </div>
-        </div>
+        </DrawerContent>
+      </Drawer>
 
-      </div>
       {/* Expansion Dialog */}
       <Dialog open={!!expandedText} onOpenChange={(open) => !open && setExpandedText(null)}>
-        <DialogContent className={`max-w-2xl max-h-[80vh] overflow-y-auto flex flex-col ${"bg-white text-gray-900 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"}`}>
+        <DialogContent className="flex max-h-[80vh] max-w-2xl flex-col overflow-y-auto">
           <DialogHeader>
-            <DialogTitle className="text-center opacity-70 text-sm uppercase tracking-wider font-semibold">
+            <DialogTitle className="text-center text-sm font-semibold opacity-70">
               {expandedText?.title}
             </DialogTitle>
           </DialogHeader>
-                    <div className="mt-4 text-left font-serif leading-relaxed text-lg whitespace-pre-wrap pb-6">
+          <div className="mt-2 pb-4 text-left font-serif text-lg leading-relaxed whitespace-pre-wrap">
             <SafeHtml as="div" html={expandedText?.content || ""} />
-            
-            {(currentCard?.easy || currentCard?.keywords || currentCard?.memory) && (
-              <div className={`w-full text-left space-y-3 mt-6 p-4 rounded-xl border ${"bg-slate-50 border-slate-200 dark:bg-slate-800/50 dark:border-slate-700/50"}`}>
-                {currentCard?.easy && (
-                  <div className="space-y-1">
-                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-emerald-600 dark:text-emerald-400"}`}>
-                      <span>🟢</span> {t("practice.tipEasy")}
-                    </div>
-                    <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.easy} />
-                  </div>
-                )}
-                {currentCard?.keywords && (
-                  <div className="space-y-1">
-                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-amber-600 dark:text-amber-400"}`}>
-                      <span>🔑</span> {t("practice.tipKeywords")}
-                    </div>
-                    <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.keywords} />
-                  </div>
-                )}
-                {currentCard?.memory && (
-                  <div className="space-y-1">
-                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-blue-600 dark:text-blue-400"}`}>
-                      <span>🧠</span> {t("practice.tipMemory")}
-                    </div>
-                    <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.memory} />
-                  </div>
-                )}
+            {hasStudyTips(currentCard) && (
+              <div className="mt-6 w-full rounded-2xl border bg-secondary/40 p-4 font-sans text-sm">
+                <StudyTips easy={currentCard.easy} keywords={currentCard.keywords} memory={currentCard.memory} />
               </div>
             )}
           </div>
         </DialogContent>
       </Dialog>
-      
+
       {/* Fullscreen Image Dialog */}
       <Dialog open={!!fullscreenImageSrc} onOpenChange={(open) => !open && setFullscreenImageSrc(null)}>
-        <DialogContent className="max-w-[98vw] max-h-[98vh] w-[98vw] h-[98vh] p-0 bg-transparent border-none shadow-none [&>button]:hidden" showCloseButton={false}>
-          <div className="w-full h-full flex items-center justify-center p-4" onClick={() => setFullscreenImageSrc(null)}>
+        <DialogContent className="h-[98vh] max-h-[98vh] w-[98vw] max-w-[98vw] border-none bg-transparent p-0 shadow-none [&>button]:hidden" showCloseButton={false}>
+          <DialogTitle className="sr-only">{t("listeningPractice.fullscreenImageAlt")}</DialogTitle>
+          <div className="flex h-full w-full items-center justify-center p-4" onClick={() => setFullscreenImageSrc(null)}>
             {fullscreenImageSrc && (
-              <img 
-                src={fullscreenImageSrc} 
-                className="max-w-full max-h-[95vh] object-contain rounded-xl shadow-2xl" 
+              <img
+                src={fullscreenImageSrc}
+                className="max-h-[95vh] max-w-full rounded-xl object-contain shadow-2xl"
                 alt={t("listeningPractice.fullscreenImageAlt")}
                 onClick={(e) => e.stopPropagation()}
               />
@@ -832,7 +817,7 @@ export default function ListeningPractice({
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </StudyScreen>
     </MotionConfig>
     </LazyMotion>
   );

@@ -1,6 +1,5 @@
 "use client";
 
-import { ReviewDueBanner } from "@/components/review/review-due-banner";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSubjects } from "@/lib/subject-context";
@@ -203,7 +202,6 @@ export default function MCQsPage({
   return (
     <div className="min-h-screen pt-24 md:pt-20">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 md:py-10">
-        {subjects.length > 0 && <ReviewDueBanner />}
         {subjects.length === 0 ? (
           <EmptyPanel
             icon={FolderPlus}

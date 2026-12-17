@@ -1,34 +1,51 @@
 "use client";
 
 import { useState } from "react";
+import { BookOpen, Check, ChevronDown, Download, Home, Lightbulb, Minus, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { ExamState } from "@/lib/types";
+import type { ExamState, MCQ } from "@/lib/types";
 import { SafeHtml } from "@/components/safe-html";
 import { useT } from "@/lib/i18n/client";
+import { cn } from "@/lib/utils";
+import {
+  OptionCard,
+  QuestionText,
+  ResultBanner,
+  Segmented,
+  StudyBody,
+  StudyBottomBar,
+  StudyScreen,
+  StudyTips,
+  StudyTopBar,
+  hasStudyTips,
+  type OptionState,
+} from "@/components/study/study-ui";
 
 interface ResultsProps {
   state: ExamState;
   onRestart: () => void;
   darkMode: boolean;
-  onOpenMobileSidebar?: () => void;
 }
 
-export default function Results({
-  state,
-  onRestart,
-  darkMode,
-  onOpenMobileSidebar,
-}: ResultsProps) {
-  const t = useT();
-  const [reviewing, setReviewing] = useState(false);
-  const [reviewIndex, setReviewIndex] = useState(0);
-  const [filter, setFilter] = useState<"all" | "correct" | "incorrect">("all");
+type Filter = "all" | "correct" | "incorrect";
 
+/** Review items rendered per step (sets can have hundreds of questions). */
+const PAGE_SIZE = 30;
+
+export default function Results({ state, onRestart }: ResultsProps) {
+  const t = useT();
   const correct = state.questions.filter(
     (q, i) => state.answers[i] === q.answer
   ).length;
   const incorrect = state.questions.length - correct;
+  // After an exam, the mistakes are what matter most: show them first.
+  const [filter, setFilterState] = useState<Filter>(() => (incorrect > 0 ? "incorrect" : "all"));
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [retrying, setRetrying] = useState(false);
+  const setFilter = (next: Filter) => {
+    setFilterState(next);
+    setVisibleCount(PAGE_SIZE);
+  };
   const percentage =
     state.questions.length > 0 ? Math.round((correct / state.questions.length) * 100) : 0;
 
@@ -41,10 +58,7 @@ export default function Results({
       return true;
     });
 
-  const mappedIndex = filteredQuestions[reviewIndex]?.idx ?? 0;
-  const current = state.questions[mappedIndex];
-  const userAnswer = state.answers[mappedIndex];
-  const isCorrect = current ? userAnswer === current.answer : false;
+  const incorrectQuestions = state.questions.filter((q, i) => state.answers[i] !== q.answer);
 
   const handleExport = () => {
     const exportData = {
@@ -72,399 +86,318 @@ export default function Results({
     URL.revokeObjectURL(url);
   };
 
+  if (retrying) {
+    return <RetryIncorrect questions={incorrectQuestions} onDone={() => setRetrying(false)} />;
+  }
+
+  const tone = percentage >= 70 ? "good" : percentage >= 50 ? "mid" : "low";
+
   return (
-    <div
-      className={`min-h-screen px-4 pt-24 pb-8 md:pt-28 transition-colors duration-300 ${
-        "bg-background"
-      }`}
-    >
-      <div className="max-w-2xl mx-auto">
-        {!reviewing ? (
-          <>
-            <Card
-              className={`mb-6 border-2 ${
-                "border-blue-200 dark:bg-slate-800 dark:border-slate-600"
-              }`}
-            >
-              <CardHeader
-                className={`text-center 
-                }`}
-              >
-                <CardTitle
-                  className={`text-4xl ${
-                    "text-foreground"
-                  }`}
-                >
-                  {t("results.title")}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="pt-8 pb-8">
-                <div className="grid grid-cols-3 gap-4 mb-8">
-                  <div
-                    className={`text-center p-4 rounded-lg border ${
-                      "bg-green-50 border-green-200 dark:bg-green-900 dark:border-green-700 dark:text-green-100"
-                    }`}
-                  >
-                    <div
-                      className={`text-3xl font-bold ${
-                        "text-green-600 dark:text-green-300"
-                      }`}
-                    >
-                      {correct}
-                    </div>
-                    <div
-                      className={`text-sm mt-1 ${
-                        "text-green-800 dark:text-green-200"
-                      }`}
-                    >
-                      {t("results.correct")}
-                    </div>
-                  </div>
-                  <div
-                    className={`text-center p-4 rounded-lg border ${
-                      "bg-red-50 border-red-200 dark:bg-red-900 dark:border-red-700 dark:text-red-100"
-                    }`}
-                  >
-                    <div
-                      className={`text-3xl font-bold ${
-                        "text-red-600 dark:text-red-300"
-                      }`}
-                    >
-                      {incorrect}
-                    </div>
-                    <div
-                      className={`text-sm mt-1 ${
-                        "text-red-800 dark:text-red-200"
-                      }`}
-                    >
-                      {t("results.incorrect")}
-                    </div>
-                  </div>
-                  <div
-                    className={`text-center p-4 rounded-lg border ${
-                      "bg-blue-50 border-blue-200 dark:bg-blue-900 dark:border-blue-700 dark:text-blue-100"
-                    }`}
-                  >
-                    <div
-                      className={`text-3xl font-bold ${
-                        "text-blue-600 dark:text-blue-300"
-                      }`}
-                    >
-                      {percentage}%
-                    </div>
-                    <div
-                      className={`text-sm mt-1 ${
-                        "text-blue-800 dark:text-blue-200"
-                      }`}
-                    >
-                      {t("results.score")}
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  className={`w-full rounded-full h-4 mb-4 ${
-                    "bg-gray-200 dark:bg-slate-700"
-                  }`}
-                >
-                  <div
-                    className={`h-4 rounded-full ${
-                      percentage >= 70
-                        ? "bg-green-500"
-                        : percentage >= 50
-                        ? "bg-yellow-500"
-                        : "bg-red-500"
-                    }`}
-                    style={{ width: `${percentage}%` }}
-                  />
-                </div>
-
-                <p
-                  className={`text-center font-semibold mb-6 ${
-                    "text-gray-700 dark:text-slate-100"
-                  }`}
-                >
-                  {t("results.summary", { correct, total: state.questions.length })}
-                </p>
-
-                <div className="space-y-3">
-                  <Button
-                    onClick={() => {
-                      setReviewing(true);
-                      setReviewIndex(0);
-                      setFilter("all");
-                    }}
-                    className="w-full bg-blue-600 hover:bg-blue-700 text-white"
-                  >
-                    {t("results.reviewAnswers")}
-                  </Button>
-                  <Button
-                    onClick={handleExport}
-                    className="w-full bg-purple-600 hover:bg-purple-700 text-white"
-                  >
-                    {t("results.export")}
-                  </Button>
-                  {onOpenMobileSidebar && (
-                    <Button
-                      variant="outline"
-                      onClick={onOpenMobileSidebar}
-                      className={`w-full ${
-                        ""
-                      }`}
-                    >
-                      {t("results.changeSubject")}
-                    </Button>
-                  )}
-                  <Button
-                    onClick={onRestart}
-                    className="w-full bg-green-600 hover:bg-green-700 text-white"
-                  >
-                    {t("results.backToDashboard")}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          </>
-        ) : (
-          <>
-            <div className="flex justify-between items-center mb-6 flex-wrap gap-2">
-              <h1
-                className={`text-2xl font-bold ${
-                  "text-foreground"
-                }`}
-              >
-                {t("results.reviewAnswers")}
-              </h1>
-              <div className="flex gap-2">
-                {onOpenMobileSidebar && (
-                  <Button
-                    variant="outline"
-                    onClick={onOpenMobileSidebar}
-                    className="md:hidden bg-transparent"
-                  >
-                    {t("results.menu")}
-                  </Button>
-                )}
-                <Button variant="outline" onClick={() => setReviewing(false)}>
-                  {t("common.back")}
-                </Button>
-              </div>
+    <div className="min-h-screen bg-background pt-24 md:pt-28">
+      <div className="mx-auto grid w-full max-w-5xl gap-6 px-4 pb-12 sm:px-6 lg:grid-cols-[20rem_minmax(0,1fr)] lg:items-start">
+        {/* Score summary */}
+        <section className="relative overflow-hidden rounded-3xl border bg-card p-5 lg:sticky lg:top-28">
+          {percentage >= 90 && <Confetti />}
+          <h1 className="text-center text-lg font-semibold">{t("results.title")}</h1>
+          <ScoreRing percent={percentage} tone={tone} label={t("results.score")} />
+          <p className="text-center font-semibold">
+            {t(percentage >= 90 ? "results.cheerGreat" : percentage >= 70 ? "results.cheerGood" : "results.cheerKeepGoing")}
+          </p>
+          <p className="text-center text-sm text-muted-foreground">
+            {t("results.summary", { correct, total: state.questions.length })}
+          </p>
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <div className="rounded-2xl bg-emerald-500/10 p-3 text-center">
+              <p className="text-2xl font-bold text-emerald-700 tabular-nums dark:text-emerald-300">{correct}</p>
+              <p className="text-xs font-medium text-emerald-800 dark:text-emerald-200">{t("results.correct")}</p>
             </div>
-
-            <div className="flex gap-2 mb-6 flex-wrap">
-              <Button
-                variant={filter === "all" ? "default" : "outline"}
-                onClick={() => {
-                  setFilter("all");
-                  setReviewIndex(0);
-                }}
-                className={
-                  filter === "all"
-                    ? "bg-blue-600"
-                    : ""
-                }
-              >
-                {t("results.filterAll", { count: state.questions.length })}
-              </Button>
-              <Button
-                variant={filter === "correct" ? "default" : "outline"}
-                onClick={() => {
-                  setFilter("correct");
-                  setReviewIndex(0);
-                }}
-                className={
-                  filter === "correct"
-                    ? "bg-green-600"
-                    : ""
-                }
-              >
-                {t("results.filterCorrect", { count: correct })}
-              </Button>
-              <Button
-                variant={filter === "incorrect" ? "default" : "outline"}
-                onClick={() => {
-                  setFilter("incorrect");
-                  setReviewIndex(0);
-                }}
-                className={
-                  filter === "incorrect"
-                    ? "bg-red-600"
-                    : ""
-                }
-              >
-                {t("results.filterIncorrect", { count: incorrect })}
-              </Button>
+            <div className="rounded-2xl bg-red-500/10 p-3 text-center">
+              <p className="text-2xl font-bold text-red-700 tabular-nums dark:text-red-300">{incorrect}</p>
+              <p className="text-xs font-medium text-red-800 dark:text-red-200">{t("results.incorrect")}</p>
             </div>
-
-            {filteredQuestions.length === 0 || !current ? (
-              <Card
-                className={
-                  "mb-6"
-                }
-              >
-                <CardContent
-                  className={`py-10 text-center ${
-                    "text-gray-600 dark:text-slate-300"
-                  }`}
-                >
-                  {t("results.noMatch")}
-                </CardContent>
-              </Card>
-            ) : (
-            <Card
-              className={
-                "mb-6"
-              }
-            >
-              <CardContent className="pt-6 space-y-4">
-                <div className="flex justify-between items-center">
-                  <h2
-                    className={`text-lg font-semibold ${
-                      "text-foreground"
-                    }`}
-                  >
-                    <SafeHtml html={current.q} />
-                  </h2>
-                  <span
-                    className={`text-sm font-semibold ${
-                      "text-muted-foreground"
-                    }`}
-                  >
-                    {t("exam.counter", {
-                      current: reviewIndex + 1,
-                      total: filteredQuestions.length,
-                    })}
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {current.opts.map((option, index) => {
-                    const isCorrectOption = index === current.answer;
-                    const isUserAnswer = index === userAnswer;
-
-                    let bgColor = "bg-white border-gray-300 dark:bg-slate-700 dark:border-slate-600";
-                    if (isCorrectOption) {
-                      bgColor = "bg-green-50 border-green-500 dark:bg-green-900 dark:border-green-700";
-                    } else if (isUserAnswer && !isCorrect) {
-                      bgColor = "bg-red-50 border-red-500 dark:bg-red-900 dark:border-red-700";
-                    }
-
-                    return (
-                      <div
-                        key={index}
-                        className={`w-full p-4 text-left border-2 rounded-lg ${bgColor}`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span
-                            className={
-                              "text-foreground"
-                            }
-                          >
-                            <SafeHtml html={option} />
-                          </span>
-                          {isCorrectOption && (
-                            <span
-                              className={
-                                "text-green-600 font-semibold dark:text-green-300 dark:font-semibold"
-                              }
-                            >
-                              {t("results.correct")}
-                            </span>
-                          )}
-                          {isUserAnswer && !isCorrect && (
-                            <span
-                              className={
-                                "text-red-600 font-semibold dark:text-red-300 dark:font-semibold"
-                              }
-                            >
-                              {t("results.yourAnswerTag")}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {current.explanation && (
-                  <div
-                    className={`p-4 rounded ${
-                      "bg-blue-50 border border-blue-200 dark:bg-blue-900 dark:border dark:border-blue-700 dark:text-blue-100"
-                    }`}
-                  >
-                    <p
-                      className={`text-sm ${
-                        "text-blue-900 dark:text-blue-100"
-                      }`}
-                    >
-                      <strong>{t("results.explanationLabel")}</strong> {current.explanation}
-                    </p>
-                  </div>
-                )}
-
-                {userAnswer !== undefined && !isCorrect && (
-                  <div
-                    className={`p-4 rounded ${
-                      "bg-yellow-50 border border-yellow-200 dark:bg-yellow-900 dark:border dark:border-yellow-700 dark:text-yellow-100"
-                    }`}
-                  >
-                    <p
-                      className={`text-sm ${
-                        "text-yellow-900 dark:text-yellow-100"
-                      }`}
-                    >
-                      <strong>{t("results.yourAnswerLabel")}</strong>{" "}
-                      {userAnswer !== undefined ? (
-                        <SafeHtml html={current.opts[userAnswer]} />
-                      ) : (
-                        t("results.notAnswered")
-                      )}
-                    </p>
-                    <p
-                      className={`text-sm mt-1 ${
-                        "text-yellow-900 dark:text-yellow-100"
-                      }`}
-                    >
-                      <strong>{t("results.correctAnswerLabel")}</strong>{" "}
-                      <SafeHtml html={current.opts[current.answer]} />
-                    </p>
-                  </div>
-                )}
-
-                <div className="flex gap-3 pt-4">
-                  <Button
-                    variant="outline"
-                    onClick={() => setReviewIndex(Math.max(0, reviewIndex - 1))}
-                    disabled={reviewIndex === 0}
-                    className="flex-1"
-                  >
-                    {t("common.previous")}
-                  </Button>
-                  <Button
-                    onClick={() =>
-                      setReviewIndex(
-                        Math.min(filteredQuestions.length - 1, reviewIndex + 1)
-                      )
-                    }
-                    disabled={reviewIndex === filteredQuestions.length - 1}
-                    className="flex-1 bg-blue-600 hover:bg-blue-700"
-                  >
-                    {t("common.next")}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
+          </div>
+          <div className="mt-5 grid gap-2">
+            {incorrect > 0 && (
+              <Button className="h-12 rounded-xl bg-orange-600 text-base font-semibold text-white hover:bg-orange-700" onClick={() => setRetrying(true)}>
+                <RotateCcw className="size-4" aria-hidden="true" /> {t("results.retryIncorrect", { count: incorrect })}
+              </Button>
             )}
-
-            <Button
-              onClick={() => setReviewing(false)}
-              className="w-full bg-green-600 hover:bg-green-700"
-            >
-              {t("results.backToResults")}
+            <Button className="h-12 rounded-xl text-base font-semibold" onClick={onRestart}>
+              <Home className="size-4" aria-hidden="true" /> {t("results.backToDashboard")}
             </Button>
-          </>
-        )}
+            <Button variant="ghost" className="h-11 rounded-xl text-muted-foreground" onClick={handleExport}>
+              <Download className="size-4" aria-hidden="true" /> {t("results.export")}
+            </Button>
+          </div>
+        </section>
+
+        {/* Question review */}
+        <section className="min-w-0">
+          <h2 className="mb-3 text-lg font-semibold">{t("results.reviewAnswers")}</h2>
+          <Segmented
+            value={filter}
+            onChange={setFilter}
+            label={t("results.filterLabel")}
+            options={[
+              { value: "all", label: t("results.filterAll", { count: state.questions.length }) },
+              { value: "correct", label: t("results.filterCorrect", { count: correct }) },
+              { value: "incorrect", label: t("results.filterIncorrect", { count: incorrect }) },
+            ]}
+          />
+          {filteredQuestions.length === 0 ? (
+            <p className="mt-4 rounded-2xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+              {t("results.noMatch")}
+            </p>
+          ) : (
+            <>
+              <ul className="mt-4 space-y-2">
+                {filteredQuestions.slice(0, visibleCount).map(({ q, idx }) => (
+                  <ReviewItem key={idx} number={idx + 1} question={q} userAnswer={state.answers[idx]} />
+                ))}
+              </ul>
+              {filteredQuestions.length > visibleCount && (
+                <div className="mt-4 text-center">
+                  <p className="mb-2 text-xs text-muted-foreground">
+                    {t("results.showing", { shown: visibleCount, total: filteredQuestions.length })}
+                  </p>
+                  <Button variant="outline" className="h-11 rounded-full px-6" onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}>
+                    {t("results.showMore")}
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
       </div>
     </div>
+  );
+}
+
+const CONFETTI_COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#db2777", "#7c3aed", "#0ea5e9"];
+
+/** A short, light burst for great scores (CSS only; hidden with reduced motion). */
+function Confetti() {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-0 h-72" aria-hidden="true">
+      {Array.from({ length: 28 }, (_, i) => {
+        const left = (i * 37) % 100;
+        const style = {
+          left: `${left}%`,
+          background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+          "--dx": `${((i * 53) % 80) - 40}px`,
+          "--rot": `${(i % 2 ? 1 : -1) * (180 + ((i * 47) % 360))}deg`,
+          "--delay": `${(i % 7) * 0.06}s`,
+          "--dur": `${1.4 + (i % 5) * 0.15}s`,
+        } as React.CSSProperties;
+        return (
+          <span
+            key={i}
+            className={cn("study-confetti-piece absolute top-0 block opacity-0", i % 3 ? "h-2.5 w-1.5 rounded-sm" : "size-2 rounded-full")}
+            style={style}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function ScoreRing({ percent, tone, label }: { percent: number; tone: "good" | "mid" | "low"; label: string }) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  return (
+    <div className="relative mx-auto my-4 size-40">
+      <svg viewBox="0 0 120 120" className="size-full -rotate-90" aria-hidden="true">
+        <circle cx="60" cy="60" r={r} fill="none" strokeWidth="10" className="stroke-secondary" />
+        <circle
+          cx="60"
+          cy="60"
+          r={r}
+          fill="none"
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - percent / 100)}
+          className={cn(
+            "transition-[stroke-dashoffset] duration-700 ease-out",
+            tone === "good" ? "stroke-emerald-500" : tone === "mid" ? "stroke-amber-500" : "stroke-red-500"
+          )}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-4xl font-bold tabular-nums">{percent}%</span>
+        <span className="text-xs font-medium text-muted-foreground">{label}</span>
+      </div>
+    </div>
+  );
+}
+
+function ReviewItem({ number, question, userAnswer }: { number: number; question: MCQ; userAnswer: number | undefined }) {
+  const t = useT();
+  const isCorrect = userAnswer === question.answer;
+  const unanswered = userAnswer === undefined;
+  const StatusIcon = isCorrect ? Check : unanswered ? Minus : X;
+  return (
+    <li>
+      <details className="group/item rounded-2xl border bg-card">
+        <summary className="flex min-h-14 cursor-pointer list-none items-start gap-3 rounded-2xl p-3 hover:bg-accent/40 focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+          <span
+            className={cn(
+              "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-white",
+              isCorrect ? "bg-emerald-600" : unanswered ? "bg-slate-400 dark:bg-slate-600" : "bg-red-600"
+            )}
+          >
+            <StatusIcon className="size-4" aria-hidden="true" />
+            <span className="sr-only">
+              {isCorrect ? t("results.correct") : unanswered ? t("results.notAnswered") : t("results.incorrect")}
+            </span>
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="text-xs font-semibold text-muted-foreground">{t("results.questionNumber", { number })}</span>
+            <SafeHtml as="span" html={question.q} className="line-clamp-2 block text-sm font-medium break-words group-open/item:line-clamp-none" />
+          </span>
+          <ChevronDown className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-open/item:rotate-180" aria-hidden="true" />
+        </summary>
+        <div className="space-y-2 border-t p-3">
+          {question.opts.map((option, index) => {
+            const isAnswer = index === question.answer;
+            const isUser = index === userAnswer;
+            return (
+              <div
+                key={index}
+                className={cn(
+                  "flex items-start gap-2.5 rounded-xl border px-3 py-2 text-sm",
+                  isAnswer && "border-emerald-500 bg-emerald-500/10",
+                  isUser && !isAnswer && "border-red-500 bg-red-500/10",
+                  !isAnswer && !isUser && "opacity-70"
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex size-6 shrink-0 items-center justify-center rounded-lg text-xs font-bold",
+                    isAnswer ? "bg-emerald-600 text-white" : isUser ? "bg-red-600 text-white" : "bg-secondary"
+                  )}
+                  aria-hidden="true"
+                >
+                  {isAnswer ? <Check className="size-3.5" /> : isUser ? <X className="size-3.5" /> : String.fromCharCode(65 + index)}
+                </span>
+                <SafeHtml html={option} className="min-w-0 flex-1 break-words" />
+                {isAnswer && <span className="shrink-0 text-xs font-semibold text-emerald-700 dark:text-emerald-300">{t("results.correct")}</span>}
+                {isUser && !isAnswer && <span className="shrink-0 text-xs font-semibold text-red-700 dark:text-red-300">{t("results.yourAnswerTag")}</span>}
+              </div>
+            );
+          })}
+          {unanswered && <p className="text-xs font-medium text-muted-foreground">{t("results.notAnswered")}</p>}
+          {question.explanation && (
+            <div className="rounded-xl bg-secondary/60 p-3 text-sm">
+              <p className="mb-1 flex items-center gap-1.5 text-xs font-bold text-primary">
+                <BookOpen className="size-3.5" aria-hidden="true" /> {t("practice.explanationTitle")}
+              </p>
+              <SafeHtml as="div" html={question.explanation} className="break-words whitespace-pre-wrap" />
+            </div>
+          )}
+          {hasStudyTips(question) && (
+            <div className="rounded-xl bg-secondary/60 p-3 text-sm">
+              <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-amber-600 dark:text-amber-400">
+                <Lightbulb className="size-3.5" aria-hidden="true" /> {t("practice.tipsTitle")}
+              </p>
+              <StudyTips easy={question.easy} keywords={question.keywords} memory={question.memory} />
+            </div>
+          )}
+        </div>
+      </details>
+    </li>
+  );
+}
+
+/** Quick second try at the questions answered wrong (or skipped). Not saved anywhere. */
+function RetryIncorrect({ questions, onDone }: { questions: MCQ[]; onDone: () => void }) {
+  const t = useT();
+  const [index, setIndex] = useState(0);
+  const [picked, setPicked] = useState<Record<number, number>>({});
+  const [finished, setFinished] = useState(false);
+  const q = questions[index];
+  const choice = picked[index];
+  const answered = choice !== undefined;
+  const correctCount = questions.filter((qq, i) => picked[i] === qq.answer).length;
+  const isLast = index === questions.length - 1;
+
+  const stateOf = (i: number): OptionState => {
+    if (!answered) return "idle";
+    if (i === q.answer) return choice === i ? "correct" : "missed";
+    if (i === choice) return "wrong";
+    return "dim";
+  };
+
+  const topBar = (
+    <StudyTopBar
+      onBack={onDone}
+      backIcon="close"
+      backLabel={t("results.backToResults")}
+      title={t("results.retryTitle")}
+      progress={{
+        value: questions.length ? Object.keys(picked).length / questions.length : 0,
+        label: `${Math.min(index + 1, questions.length)} / ${questions.length}`,
+      }}
+    />
+  );
+
+  if (finished || !q) {
+    return (
+      <StudyScreen topBar={topBar}>
+        <StudyBody>
+          <div className="mx-auto max-w-sm py-10 text-center">
+            <span className="mx-auto mb-4 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <RotateCcw className="size-7" aria-hidden="true" />
+            </span>
+            <p className="text-xl font-semibold">{t("results.retryDoneTitle")}</p>
+            <p className="mt-2 mb-6 text-muted-foreground">
+              {t("practice.sessionDoneBody", { correct: correctCount, total: questions.length })}
+            </p>
+            <Button className="h-12 w-full rounded-xl" onClick={onDone}>
+              {t("results.backToResults")}
+            </Button>
+          </div>
+        </StudyBody>
+      </StudyScreen>
+    );
+  }
+
+  return (
+    <StudyScreen topBar={topBar}>
+      <StudyBody
+        bottomBar={
+          <StudyBottomBar>
+            <Button
+              className="h-12 flex-1 rounded-xl text-base font-semibold"
+              disabled={!answered}
+              onClick={() => (isLast ? setFinished(true) : setIndex(index + 1))}
+            >
+              {isLast ? t("common.done") : t("common.next")}
+            </Button>
+          </StudyBottomBar>
+        }
+      >
+        <div key={index} className="space-y-5 motion-safe:animate-in motion-safe:fade-in-0">
+          <QuestionText html={q.q} />
+          <div className="grid gap-2.5" role="group" aria-label={t("practice.optionsAria")}>
+            {q.opts.map((opt, i) => (
+              <OptionCard
+                key={i}
+                letter={String.fromCharCode(65 + i)}
+                html={opt}
+                state={stateOf(i)}
+                disabled={answered}
+                onClick={() => setPicked((p) => (p[index] === undefined ? { ...p, [index]: i } : p))}
+              />
+            ))}
+          </div>
+          {answered && (
+            <ResultBanner correct={choice === q.answer} title={choice === q.answer ? t("practice.correct") : t("practice.incorrect")}>
+              {q.explanation && <SafeHtml as="div" html={q.explanation} className="whitespace-pre-wrap" />}
+            </ResultBanner>
+          )}
+        </div>
+      </StudyBody>
+    </StudyScreen>
   );
 }
