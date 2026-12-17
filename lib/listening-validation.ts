@@ -1,4 +1,5 @@
 import type { ListeningQuestion } from "./types"
+import { createTranslator, type TFunction } from "./i18n/translate"
 
 export interface ValidationError {
   questionIndex: number
@@ -15,21 +16,24 @@ export interface ValidationResult {
 /**
  * Validates Listening JSON format
  */
-export function validateListeningQuestions(data: any[]): ValidationResult {
+export function validateListeningQuestions(
+  data: any[],
+  t: TFunction = createTranslator("en")
+): ValidationResult {
   const errors: ValidationError[] = []
   const questions: ListeningQuestion[] = []
 
   if (!Array.isArray(data)) {
     return {
       isValid: false,
-      errors: [{ questionIndex: -1, field: "root", message: "Input must be an array of questions" }],
+      errors: [{ questionIndex: -1, field: "root", message: t("listeningValidation.notArray") }],
     }
   }
 
   if (data.length === 0) {
     return {
       isValid: false,
-      errors: [{ questionIndex: -1, field: "root", message: "Please provide at least one question" }],
+      errors: [{ questionIndex: -1, field: "root", message: t("listeningValidation.empty") }],
     }
   }
 
@@ -40,7 +44,7 @@ export function validateListeningQuestions(data: any[]): ValidationResult {
       errors.push({
         questionIndex: index,
         field: "q",
-        message: "Question/Word text is required",
+        message: t("listeningValidation.wordRequired"),
       })
     }
 
@@ -49,7 +53,7 @@ export function validateListeningQuestions(data: any[]): ValidationResult {
       errors.push({
         questionIndex: index,
         field: "root",
-        message: "This file is for MCQs. Please import it in the MCQ editor.",
+        message: t("listeningValidation.mcqFile"),
       })
     }
 
@@ -57,7 +61,7 @@ export function validateListeningQuestions(data: any[]): ValidationResult {
       errors.push({
         questionIndex: index,
         field: "root",
-        message: "This file is for Reading Passages. Please import it in the Reading editor.",
+        message: t("listeningValidation.readingFile"),
       })
     }
 
@@ -70,6 +74,11 @@ export function validateListeningQuestions(data: any[]): ValidationResult {
         q: word,
         ...(answer && { a: answer }),
         ...(imageUrl && { imageUrl }),
+        // Keep the uncropped original (used for re-cropping) and the study tips.
+        ...(item.originalImageUrl && { originalImageUrl: item.originalImageUrl }),
+        ...(item.easy && { easy: item.easy }),
+        ...(item.keywords && { keywords: item.keywords }),
+        ...(item.memory && { memory: item.memory }),
       })
     }
   })

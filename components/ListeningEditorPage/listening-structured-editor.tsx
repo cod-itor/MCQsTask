@@ -1,11 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Trash2, ImagePlus, X, Crop } from "lucide-react";
 import type { ListeningQuestion } from "@/lib/types";
-import { ImageCropperModal } from "./image-cropper-modal";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/translate";
+import dynamic from "next/dynamic";
+
+// The cropper (and react-image-crop) is only needed after an image is picked.
+const ImageCropperModal = dynamic(
+  () => import("./image-cropper-modal").then((mod) => mod.ImageCropperModal),
+  { ssr: false }
+);
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,21 +32,62 @@ interface ListeningStructuredEditorProps {
   darkMode: boolean;
 }
 
+/** The three optional study tips, each with its own tint (the field also has its own label). */
+const TIP_FIELDS = [
+  {
+    field: "easy",
+    label: "listeningEditor.tipEasy" as MessageKey,
+    placeholder: "listeningEditor.tipEasyPlaceholder" as MessageKey,
+    className:
+      "border-emerald-200 bg-emerald-50 text-emerald-950 placeholder:text-emerald-800/70 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100 dark:placeholder:text-emerald-300/70",
+  },
+  {
+    field: "keywords",
+    label: "listeningEditor.tipKeywords" as MessageKey,
+    placeholder: "listeningEditor.tipKeywordsPlaceholder" as MessageKey,
+    className:
+      "border-amber-200 bg-amber-50 text-amber-950 placeholder:text-amber-800/70 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100 dark:placeholder:text-amber-300/70",
+  },
+  {
+    field: "memory",
+    label: "listeningEditor.tipMemory" as MessageKey,
+    placeholder: "listeningEditor.tipMemoryPlaceholder" as MessageKey,
+    className:
+      "border-blue-200 bg-blue-50 text-blue-950 placeholder:text-blue-800/70 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-100 dark:placeholder:text-blue-300/70",
+  },
+] as const;
+
+const alertDestructive =
+  "bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40";
+
 export function ListeningStructuredEditor({
   questions,
   onChange,
   displayedQuestions,
   darkMode,
 }: ListeningStructuredEditorProps) {
+  const t = useT();
   // States for confirmations
   const [confirmReplaceId, setConfirmReplaceId] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
-  
+
   const [confirmDeleteImageId, setConfirmDeleteImageId] = useState<string | null>(null);
-  
+
   // States for cropper
   const [croppingImageId, setCroppingImageId] = useState<string | null>(null);
   const [croppingImageSrc, setCroppingImageSrc] = useState<string | null>(null);
+
+  // File reading finishes asynchronously: always apply changes to the latest list.
+  const questionsRef = useRef(questions);
+  questionsRef.current = questions;
+
+  // A new upload that is waiting in the cropper, with the original it replaced,
+  // so cancelling the crop can undo it instead of leaving a hidden image behind.
+  const pendingUploadRef = useRef<{ id: string; previousOriginal?: string } | null>(null);
+
+  // One hidden image input per word, opened by its "Add image" button.
+  const fileInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
+  const openImagePicker = (id: string) => fileInputsRef.current[id]?.click();
 
   const handleUpdateWord = (id: string, newWord: string) => {
     onChange(questions.map((q) => (q.id === id ? { ...q, q: newWord } : q)));
@@ -52,27 +101,31 @@ export function ListeningStructuredEditor({
     onChange(questions.map((q) => (q.id === id ? { ...q, [field]: value } : q)));
   };
 
+  const openCropperForUpload = (id: string, base64: string) => {
+    const current = questionsRef.current.find((q) => q.id === id);
+    pendingUploadRef.current = { id, previousOriginal: current?.originalImageUrl };
+    onChange(questionsRef.current.map((q) => (q.id === id ? { ...q, originalImageUrl: base64 } : q)));
+    setCroppingImageSrc(base64);
+    setCroppingImageId(id);
+  };
+
   const processFile = (id: string, file: File) => {
     const reader = new FileReader();
     reader.onload = (e) => {
       const base64 = e.target?.result as string;
       // If the file is > 5MB, auto trigger cropper
       if (file.size > 5 * 1024 * 1024) {
-        onChange(questions.map((q) => (q.id === id ? { ...q, originalImageUrl: base64 } : q)));
-        setCroppingImageSrc(base64);
-        setCroppingImageId(id);
+        openCropperForUpload(id, base64);
       } else {
         // Check dimensions
         const img = new Image();
         img.onload = () => {
           if (img.width > 1200) {
             // Automatically prompt to crop if very wide
-            onChange(questions.map((q) => (q.id === id ? { ...q, originalImageUrl: base64 } : q)));
-            setCroppingImageSrc(base64);
-            setCroppingImageId(id);
+            openCropperForUpload(id, base64);
           } else {
             // Otherwise just save it
-            onChange(questions.map((q) => (q.id === id ? { ...q, imageUrl: base64, originalImageUrl: base64 } : q)));
+            onChange(questionsRef.current.map((q) => (q.id === id ? { ...q, imageUrl: base64, originalImageUrl: base64 } : q)));
           }
         };
         img.src = base64;
@@ -81,10 +134,28 @@ export function ListeningStructuredEditor({
     reader.readAsDataURL(file);
   };
 
+  const closeCropper = () => {
+    const pending = pendingUploadRef.current;
+    pendingUploadRef.current = null;
+    // Cancelled an upload's crop: restore the previous original (or remove the new one).
+    if (pending) {
+      onChange(
+        questionsRef.current.map((q) => {
+          if (q.id !== pending.id) return q;
+          if (pending.previousOriginal) return { ...q, originalImageUrl: pending.previousOriginal };
+          const { originalImageUrl, ...rest } = q;
+          return rest;
+        })
+      );
+    }
+    setCroppingImageId(null);
+    setCroppingImageSrc(null);
+  };
+
   const handleFileInput = (id: string, e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    
+
     const q = questions.find((item) => item.id === id);
     if (q?.imageUrl) {
       setPendingFile(file);
@@ -122,8 +193,10 @@ export function ListeningStructuredEditor({
   };
 
   const handleCropComplete = (croppedBase64: string) => {
+    // The crop was saved: keep the new upload.
+    pendingUploadRef.current = null;
     if (croppingImageId) {
-      onChange(questions.map((q) => (q.id === croppingImageId ? { ...q, imageUrl: croppedBase64 } : q)));
+      onChange(questionsRef.current.map((q) => (q.id === croppingImageId ? { ...q, imageUrl: croppedBase64 } : q)));
     }
   };
 
@@ -140,233 +213,191 @@ export function ListeningStructuredEditor({
 
   return (
     <div className="space-y-3">
-      {renderList.map((q, i) => {
-        const actualIndex = questions.findIndex(orig => orig.id === q.id);
-        const displayNum = actualIndex >= 0 ? actualIndex + 1 : i + 1;
+      {renderList.length === 0 && (
+        <div className="flex flex-col items-center rounded-xl border border-dashed bg-card px-6 py-10 text-center">
+          <p className="font-medium">
+            {questions.length > 0 ? t("listeningEditor.listNoMatchesTitle") : t("listeningEditor.emptyTitle")}
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {questions.length > 0
+              ? t("listeningEditor.listNoMatchesBody")
+              : t("listeningEditor.listEmptyBody")}
+          </p>
+        </div>
+      )}
 
-        return (
-          <div
-            key={q.id ? `${q.id}-${i}` : `fallback-${i}`}
-            className={`flex flex-col md:flex-row md:items-start gap-3 p-3 rounded-lg border ${
-              darkMode
-                ? "bg-slate-900/50 border-slate-700"
-                : "bg-white border-gray-200 shadow-sm"
-            }`}
-          >
-            <div className="flex items-center gap-3 w-full md:w-auto">
-              <div
-                className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold flex-shrink-0 ${
-                  darkMode
-                    ? "bg-slate-800 text-slate-400"
-                    : "bg-gray-100 text-gray-500"
-                }`}
+      {renderList.length > 0 && (
+        <ol className="space-y-3">
+          {renderList.map((q, i) => {
+            const actualIndex = questions.findIndex(orig => orig.id === q.id);
+            const displayNum = actualIndex >= 0 ? actualIndex + 1 : i + 1;
+            const imageLabel = q.imageUrl ? t("listeningEditor.replaceImageForWord", { number: displayNum }) : t("listeningEditor.addImageToWord", { number: displayNum });
+
+            return (
+              <li
+                key={q.id ? `${q.id}-${i}` : `fallback-${i}`}
+                className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-xl border bg-card p-3 shadow-xs sm:p-4 md:grid-cols-[auto_minmax(0,1fr)_auto]"
               >
-                {displayNum}
-              </div>
-              {/* Only on mobile: Action buttons at the top right next to number */}
-              <div className="md:hidden flex-1 flex justify-end gap-2">
-                <div>
-                  <input 
-                    type="file" 
-                    id={`file-upload-mobile-${q.id}`} 
-                    className="hidden" 
+                <span
+                  aria-hidden="true"
+                  className="col-start-1 row-start-1 flex size-8 items-center justify-center rounded-lg bg-violet-500/10 text-xs font-semibold text-violet-700 tabular-nums dark:text-violet-300"
+                >
+                  {displayNum}
+                </span>
+
+                {/* Fields: full width under the number on phones, in the middle column from md */}
+                <div className="col-span-2 row-start-2 flex min-w-0 flex-col gap-2 md:col-span-1 md:col-start-2 md:row-start-1">
+                  <Textarea
+                    value={q.q}
+                    onChange={(e) => handleUpdateWord(q.id, e.target.value)}
+                    onInput={handleAutoResize}
+                    placeholder={t("listeningEditor.wordPlaceholder")}
+                    aria-label={t("listeningEditor.wordNumber", { number: displayNum })}
+                    rows={1}
+                    className="min-h-11 w-full resize-y overflow-hidden text-base font-medium break-words md:text-sm"
+                  />
+                  <Textarea
+                    value={q.a || ""}
+                    onChange={(e) => handleUpdateAnswer(q.id, e.target.value)}
+                    onInput={handleAutoResize}
+                    placeholder={t("listeningEditor.answerPlaceholder")}
+                    aria-label={t("listeningEditor.answerLabel", { number: displayNum })}
+                    rows={1}
+                    className="min-h-11 w-full resize-y overflow-hidden text-base break-words md:text-sm"
+                  />
+                  <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+                    {TIP_FIELDS.map((tip) => (
+                      <Textarea
+                        key={tip.field}
+                        value={q[tip.field] || ""}
+                        onChange={(e) => handleUpdateField(q.id, tip.field, e.target.value)}
+                        onInput={handleAutoResize}
+                        placeholder={t(tip.placeholder)}
+                        aria-label={t("listeningEditor.tipLabel", { tip: t(tip.label), number: displayNum })}
+                        rows={1}
+                        className={`min-h-11 w-full resize-y overflow-hidden text-sm break-words md:min-h-[38px] ${tip.className}`}
+                      />
+                    ))}
+                  </div>
+                  {q.imageUrl && (
+                    <div className="relative mt-1 flex w-full justify-center rounded-lg border bg-muted/40 p-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- user-supplied data URL */}
+                      <img
+                        src={q.imageUrl}
+                        alt={t("listeningEditor.imageAlt", { number: displayNum })}
+                        loading="lazy"
+                        decoding="async"
+                        className="max-h-[400px] max-w-full rounded-md object-contain"
+                      />
+                      <div className="absolute top-3 right-3 flex flex-col gap-2">
+                        <Button
+                          variant="secondary"
+                          size="icon"
+                          onClick={() => setConfirmDeleteImageId(q.id)}
+                          className="size-11 rounded-full bg-background/95 text-destructive shadow-md hover:bg-background md:size-9 dark:text-red-400"
+                          aria-label={t("listeningEditor.removeImageFromWord", { number: displayNum })}
+                          title={t("listeningEditor.removeImage")}
+                        >
+                          <X aria-hidden="true" />
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="icon"
+                          onClick={() => {
+                            setCroppingImageSrc(q.originalImageUrl || q.imageUrl!);
+                            setCroppingImageId(q.id);
+                          }}
+                          className="size-11 rounded-full bg-background/95 text-violet-700 shadow-md hover:bg-background md:size-9 dark:text-violet-300"
+                          aria-label={t("listeningEditor.cropImageForWord", { number: displayNum })}
+                          title={t("listeningEditor.adjustOrCrop")}
+                        >
+                          <Crop aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Actions: top right on phones, a column on the right from md */}
+                <div className="col-start-2 row-start-1 flex justify-end gap-1 md:col-start-3 md:flex-col">
+                  <input
+                    ref={(el) => {
+                      fileInputsRef.current[q.id] = el;
+                    }}
+                    type="file"
+                    className="hidden"
                     accept="image/*"
+                    tabIndex={-1}
+                    aria-hidden="true"
                     onChange={(e) => handleFileInput(q.id, e)}
                   />
                   <Button
                     variant="ghost"
                     size="icon"
-                    asChild
-                    className={`flex-shrink-0 cursor-pointer ${
-                      darkMode ? "text-blue-400 hover:bg-blue-900/20" : "text-blue-500 hover:bg-blue-50"
-                    }`}
+                    onClick={() => openImagePicker(q.id)}
+                    className="size-11 text-violet-700 hover:bg-violet-500/10 hover:text-violet-800 md:size-9 dark:text-violet-300 dark:hover:text-violet-200"
+                    aria-label={imageLabel}
+                    title={q.imageUrl ? t("listeningEditor.replaceImage") : t("listeningEditor.addImage")}
                   >
-                    <label htmlFor={`file-upload-mobile-${q.id}`}>
-                      <ImagePlus className="w-4 h-4" />
-                    </label>
+                    <ImagePlus aria-hidden="true" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleDeleteWord(q.id)}
+                    className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-9"
+                    aria-label={t("listeningEditor.deleteWordNumber", { number: displayNum })}
+                    title={t("listeningEditor.deleteWord")}
+                  >
+                    <Trash2 aria-hidden="true" />
                   </Button>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => handleDeleteWord(q.id)}
-                  className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 flex-shrink-0"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
 
-            <div className="flex-1 flex flex-col gap-2 w-full min-w-0">
-              <Textarea
-                value={q.q}
-                onChange={(e) => handleUpdateWord(q.id, e.target.value)}
-                onInput={handleAutoResize}
-                placeholder="Enter word or phrase"
-                rows={1}
-                className={`w-full min-h-[44px] resize-y overflow-hidden ${
-                  darkMode ? "bg-slate-800 border-slate-600 text-white" : ""
-                }`}
-              />
-              <Textarea
-                value={q.a || ""}
-                onChange={(e) => handleUpdateAnswer(q.id, e.target.value)}
-                onInput={handleAutoResize}
-                placeholder="Enter answer / translation (optional)"
-                rows={1}
-                className={`w-full min-h-[44px] resize-y overflow-hidden ${
-                  darkMode ? "bg-slate-800 border-slate-600 text-white" : ""
-                }`}
-              />
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                <Textarea
-                  value={q.easy || ""}
-                  onChange={(e) => handleUpdateField(q.id, "easy", e.target.value)}
-                  onInput={handleAutoResize}
-                  placeholder="Easy tip (optional)"
-                  rows={1}
-                  className={`w-full min-h-[38px] resize-y overflow-hidden text-sm ${
-                    darkMode ? "bg-emerald-900/20 border-emerald-800 text-emerald-200" : "bg-emerald-50 border-emerald-200 text-emerald-800"
-                  }`}
-                />
-                <Textarea
-                  value={q.keywords || ""}
-                  onChange={(e) => handleUpdateField(q.id, "keywords", e.target.value)}
-                  onInput={handleAutoResize}
-                  placeholder="Key words (optional)"
-                  rows={1}
-                  className={`w-full min-h-[38px] resize-y overflow-hidden text-sm ${
-                    darkMode ? "bg-amber-900/20 border-amber-800 text-amber-200" : "bg-amber-50 border-amber-200 text-amber-800"
-                  }`}
-                />
-                <Textarea
-                  value={q.memory || ""}
-                  onChange={(e) => handleUpdateField(q.id, "memory", e.target.value)}
-                  onInput={handleAutoResize}
-                  placeholder="Memory tip (optional)"
-                  rows={1}
-                  className={`w-full min-h-[38px] resize-y overflow-hidden text-sm ${
-                    darkMode ? "bg-blue-900/20 border-blue-800 text-blue-200" : "bg-blue-50 border-blue-200 text-blue-800"
-                  }`}
-                />
-              </div>
-              {q.imageUrl && (
-                <div className={`relative mt-2 w-full rounded-md p-2 border flex justify-center ${
-                  darkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-gray-200"
-                }`}>
-                  <img src={q.imageUrl} alt="Flashcard attachment" className="max-w-full max-h-[400px] object-contain rounded-md" />
-                  <div className="absolute top-4 right-4 flex flex-col gap-2">
-                    <Button 
-                      variant="secondary" 
-                      size="icon" 
-                      onClick={() => setConfirmDeleteImageId(q.id)}
-                      className={`rounded-full shadow-md w-8 h-8 ${darkMode ? "bg-slate-900/80 hover:bg-slate-800 text-red-400" : "bg-white/90 hover:bg-white text-red-500"}`}
-                      title="Remove Image"
-                    >
-                      <X className="w-4 h-4" />
-                    </Button>
-                    <Button 
-                      variant="secondary" 
-                      size="icon" 
-                      onClick={() => {
-                        setCroppingImageSrc(q.originalImageUrl || q.imageUrl!);
-                        setCroppingImageId(q.id);
-                      }}
-                      className={`rounded-full shadow-md w-8 h-8 ${darkMode ? "bg-slate-900/80 hover:bg-slate-800 text-blue-400" : "bg-white/90 hover:bg-white text-blue-500"}`}
-                      title="Adjust / Crop"
-                    >
-                      <Crop className="w-4 h-4" />
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-            
-            {/* Desktop Action Buttons */}
-            <div className="hidden md:flex flex-col gap-2">
-              <div>
-                <input 
-                  type="file" 
-                  id={`file-upload-desktop-${q.id}`} 
-                  className="hidden" 
-                  accept="image/*"
-                  onChange={(e) => handleFileInput(q.id, e)}
-                />
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  asChild
-                  className={`flex-shrink-0 cursor-pointer ${
-                    darkMode ? "text-blue-400 hover:bg-blue-900/20" : "text-blue-500 hover:bg-blue-50"
-                  }`}
-                  title={q.imageUrl ? "Replace Image" : "Upload Image"}
-                >
-                  <label htmlFor={`file-upload-desktop-${q.id}`}>
-                    <ImagePlus className="w-4 h-4" />
-                  </label>
-                </Button>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => handleDeleteWord(q.id)}
-                className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 flex-shrink-0"
-                title="Delete Flashcard"
-              >
-                <Trash2 className="w-4 h-4" />
-              </Button>
-            </div>
-          </div>
-        );
-      })}
-
-      {/* Confirmation Modals */}
+      {/* Confirmation dialogs */}
       <AlertDialog open={!!confirmReplaceId} onOpenChange={(open) => !open && cancelReplace()}>
-        <AlertDialogContent className={darkMode ? "bg-slate-900 border-slate-800 text-white" : ""}>
+        <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Replace Image?</AlertDialogTitle>
-            <AlertDialogDescription className={darkMode ? "text-slate-400" : ""}>
-              Are you sure you want to replace the current picture? The old image will be permanently overwritten.
+            <AlertDialogTitle>{t("listeningEditor.replaceImageTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("listeningEditor.replaceImageBody")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className={darkMode ? "bg-slate-800 text-white border-slate-700 hover:bg-slate-700" : ""}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction onClick={confirmReplace} className="bg-blue-600 hover:bg-blue-700 text-white">
-              Yes, Replace
+            <AlertDialogCancel className="h-11 md:h-9">{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmReplace} className="h-11 md:h-9">
+              {t("listeningEditor.replaceImage")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
       <AlertDialog open={!!confirmDeleteImageId} onOpenChange={(open) => !open && setConfirmDeleteImageId(null)}>
-        <AlertDialogContent className={darkMode ? "bg-slate-900 border-slate-800 text-white" : ""}>
+        <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove Image?</AlertDialogTitle>
-            <AlertDialogDescription className={darkMode ? "text-slate-400" : ""}>
-              Are you sure you want to remove the image from this flashcard?
+            <AlertDialogTitle>{t("listeningEditor.removeImageTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("listeningEditor.removeImageBody")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className={darkMode ? "bg-slate-800 text-white border-slate-700 hover:bg-slate-700" : ""}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDeleteImage} className="bg-red-600 hover:bg-red-700 text-white">
-              Remove
+            <AlertDialogCancel className="h-11 md:h-9">{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmDeleteImage} className={`h-11 md:h-9 ${alertDestructive}`}>
+              {t("listeningEditor.removeImage")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Cropper Modal */}
+      {/* Cropper */}
       {croppingImageSrc && (
         <ImageCropperModal
           isOpen={!!croppingImageId}
-          onClose={() => {
-            setCroppingImageId(null);
-            setCroppingImageSrc(null);
-          }}
+          onClose={closeCropper}
           imageSrc={croppingImageSrc}
           onCropComplete={handleCropComplete}
           darkMode={darkMode}

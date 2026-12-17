@@ -1,12 +1,12 @@
 "use client";
 
-import { Badge } from "@/components/ui/badge";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ReadingPassageEditor } from "./reading-passage-editor";
-import { X } from "lucide-react";
+import { ListChecks, Pencil, SearchX, Trash2 } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { ReadingPassage } from "@/lib/types";
+import { useT } from "@/lib/i18n/client";
 
 interface ReadingStructuredEditorProps {
   passages: ReadingPassage[];
@@ -21,8 +21,16 @@ export function ReadingStructuredEditor({
   displayedPassages,
   darkMode,
 }: ReadingStructuredEditorProps) {
+  const t = useT();
   const [expandedIndex, setExpandedIndex] = useState<number | null>(0);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+
+  // Position of each passage in the whole file, so numbers stay the same while searching.
+  const numberById = useMemo(() => {
+    const map = new Map<string, number>();
+    passages.forEach((p, i) => map.set(p.id, i + 1));
+    return map;
+  }, [passages]);
 
   const handleEditorSave = useCallback(
     (updatedPassage: ReadingPassage) => {
@@ -109,84 +117,98 @@ export function ReadingStructuredEditor({
   }
 
   return (
-    <div className="space-y-4">
-      {renderList.map((passage, displayIndex) => (
-        <Card
-          key={`passage-${passage.id || displayIndex}`}
-          className={`cursor-pointer transition-all ${
-            expandedIndex === displayIndex
-              ? darkMode
-                ? "border-blue-500 bg-slate-750"
-                : "border-blue-400 bg-blue-50"
-              : ""
-          } ${darkMode ? "bg-slate-800 border-slate-700" : ""}`}
-          onClick={() =>
-            setExpandedIndex(
-              expandedIndex === displayIndex ? null : displayIndex
-            )
-          }
-        >
-          <CardHeader>
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <CardTitle className="text-base line-clamp-2">
-                  {passage.header || "Untitled Passage"}
-                </CardTitle>
-                <div className="flex gap-2 mt-2 flex-wrap">
-                  <Badge variant="outline" className="text-xs">
-                    {passage.questions.length} questions
-                  </Badge>
-                  {passage.globalOptions && passage.globalOptions.length > 0 && (
-                    <Badge
-                      className={`text-xs ${
-                        darkMode
-                          ? "bg-green-900 text-green-100"
-                          : "bg-green-100 text-green-800"
-                      }`}
-                    >
-                      {passage.globalOptions.length} Global Options
-                    </Badge>
-                  )}
+    <div className="space-y-3">
+      {renderList.length > 0 && (
+        <ol className="space-y-3">
+          {renderList.map((passage, displayIndex) => {
+            const number = numberById.get(passage.id) ?? displayIndex + 1;
+            const selected = expandedIndex === displayIndex;
+            const questionCount = passage.questions.length;
+            const globalCount = passage.globalOptions?.length ?? 0;
+            return (
+              <li
+                key={`passage-${passage.id || displayIndex}`}
+                className={cn(
+                  "flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3 shadow-xs transition-colors duration-150 sm:p-4",
+                  selected
+                    ? "border-emerald-600/60 ring-1 ring-emerald-600/30"
+                    : "hover:border-foreground/20"
+                )}
+                onClick={() =>
+                  setExpandedIndex(
+                    expandedIndex === displayIndex ? null : displayIndex
+                  )
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-xs font-semibold text-emerald-800 tabular-nums dark:text-emerald-300"
+                >
+                  {number}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-2 font-medium break-words text-foreground">
+                    <span className="sr-only">{t("readingEditor.passageNumberPrefix", { number })} </span>
+                    {passage.header || t("readingEditor.untitledPassage")}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-muted-foreground">
+                      <ListChecks className="size-3" aria-hidden="true" />
+                      {t("readingEditor.questionCount", { count: questionCount })}
+                    </span>
+                    {globalCount > 0 && (
+                      <span className="inline-flex items-center rounded-md bg-emerald-500/10 px-2 py-0.5 font-medium text-emerald-800 dark:text-emerald-300">
+                        {t("readingEditor.globalOptionCount", { count: globalCount })}
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <div className="flex gap-2 flex-shrink-0">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setExpandedIndex(displayIndex);
-                    setEditingIndex(displayIndex);
-                  }}
-                  className={`text-blue-500 hover:bg-blue-50 hover:text-blue-600 ${
-                    darkMode ? "hover:bg-slate-700" : ""
-                  }`}
-                >
-                  Edit
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removePassage(displayIndex);
-                  }}
-                  className="text-red-500 hover:bg-red-50 hover:text-red-600"
-                >
-                  <X className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          </CardHeader>
-        </Card>
-      ))}
+                <div className="flex shrink-0 gap-1">
+                  <Button
+                    variant="ghost"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedIndex(displayIndex);
+                      setEditingIndex(displayIndex);
+                    }}
+                    aria-label={t("readingEditor.editPassageNumber", { number })}
+                    className="size-11 px-0 text-emerald-800 hover:bg-emerald-500/10 hover:text-emerald-900 sm:w-auto sm:px-3 md:h-9 dark:text-emerald-300 dark:hover:text-emerald-200"
+                  >
+                    <Pencil aria-hidden="true" />
+                    <span className="hidden sm:inline">{t("common.edit")}</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removePassage(displayIndex);
+                    }}
+                    aria-label={t("readingEditor.removePassageNumber", { number })}
+                    title={t("readingEditor.removePassage")}
+                    className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-9"
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
 
-      {passages.length === 0 && (
-        <Card className={darkMode ? "bg-slate-800 border-slate-700" : ""}>
-          <CardContent className="p-8 text-center text-muted-foreground">
-            No passages yet. Import or create passages to begin editing.
-          </CardContent>
-        </Card>
+      {renderList.length === 0 && (
+        <div className="flex flex-col items-center rounded-xl border border-dashed bg-card px-6 py-10 text-center">
+          <SearchX className="mb-3 size-8 text-muted-foreground" aria-hidden="true" />
+          <p className="font-medium">
+            {passages.length > 0 ? t("readingEditor.listNoMatchesTitle") : t("readingEditor.listEmptyTitle")}
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {passages.length > 0
+              ? t("readingEditor.listNoMatchesBody")
+              : t("readingEditor.listEmptyBody")}
+          </p>
+        </div>
       )}
     </div>
   );

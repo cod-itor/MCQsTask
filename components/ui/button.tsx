@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cva, type VariantProps } from 'class-variance-authority'
+import { Loader2 } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
@@ -41,19 +42,65 @@ function Button({
   variant,
   size,
   asChild = false,
+  pending,
+  pendingText,
+  children,
+  disabled,
   ...props
 }: React.ComponentProps<'button'> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
+    /**
+     * Shows a spinner with `pendingText`, disables the button and sets aria-busy.
+     * Both labels share one grid cell, so the button keeps its width.
+     */
+    pending?: boolean
+    pendingText?: React.ReactNode
   }) {
   const Comp = asChild ? Slot : 'button'
 
+  if (asChild || pending === undefined) {
+    return (
+      <Comp
+        data-slot="button"
+        className={cn(buttonVariants({ variant, size, className }))}
+        disabled={disabled}
+        {...props}
+      >
+        {children}
+      </Comp>
+    )
+  }
+
   return (
-    <Comp
+    <button
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      disabled={disabled || pending}
+      aria-busy={pending || undefined}
       {...props}
-    />
+    >
+      <span className="inline-grid">
+        <span
+          className={cn(
+            'col-start-1 row-start-1 inline-flex items-center justify-center gap-2',
+            pending && 'invisible',
+          )}
+        >
+          {children}
+        </span>
+        <span
+          aria-hidden={!pending}
+          className={cn(
+            'col-start-1 row-start-1 inline-flex items-center justify-center gap-2',
+            !pending && 'invisible',
+          )}
+        >
+          <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+          {pendingText ?? children}
+        </span>
+      </span>
+    </button>
   )
 }
 

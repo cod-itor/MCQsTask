@@ -1,8 +1,6 @@
 import type React from "react"
 import { DarkModeProvider } from "@/lib/dark-mode-context"
 
-export const dynamic = "force-dynamic"
-
 export default function AuthLayout({
     children,
 }: Readonly<{
@@ -10,7 +8,7 @@ export default function AuthLayout({
 }>) {
     return (
         <DarkModeProvider>
-            <div className="min-h-screen bg-slate-950 transition-colors duration-300">
+            <div className="min-h-screen bg-background text-foreground">
                 {children}
             </div>
         </DarkModeProvider>

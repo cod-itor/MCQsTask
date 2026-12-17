@@ -11,14 +11,21 @@ import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useDarkMode } from "@/lib/dark-mode-context";
 import { ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
+import { truncateName } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import { ensureOfflineOwner } from "@/lib/offline/store";
+import type { NavPage } from "@/components/navbar";
 
 interface RootLayoutClientProps {
   children: React.ReactNode;
   isLoggedIn: boolean;
   username?: string;
+  /** Signed-in user's id: offline copies of sets are kept per account. */
+  userId?: string | null;
 }
 
-export default function RootLayoutClient({ children, isLoggedIn, username }: RootLayoutClientProps) {
+export default function RootLayoutClient({ children, isLoggedIn, username, userId }: RootLayoutClientProps) {
+  const t = useT();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -28,14 +35,30 @@ export default function RootLayoutClient({ children, isLoggedIn, username }: Roo
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
 
   const hasToastedRef = useRef(false);
+
+  // A different account on this device: drop the previous account's offline copies.
+  useEffect(() => {
+    if (userId) void ensureOfflineOwner(userId);
+  }, [userId]);
   
   useEffect(() => {
-    if (isLoggedIn && username && searchParams.get('logged_in') === 'true' && !hasToastedRef.current) {
-      hasToastedRef.current = true;
-      toast.success(`Welcome back, ${username}!`);
+    if (!isLoggedIn || !username || hasToastedRef.current) return;
+    const message =
+      searchParams.get('verified') === '1'
+        ? t("toast.welcomeVerified", { name: truncateName(username) }) // from the confirmation link or code
+        : searchParams.get('logged_in') === 'true'
+          ? t("toast.welcomeBack", { name: truncateName(username) })
+          : null;
+    if (!message) return;
+    hasToastedRef.current = true;
+    // On a full page load this effect can run before the toaster is listening:
+    // queue the toast on the next tick, then clean up the URL.
+    const timer = window.setTimeout(() => {
+      toast.success(message);
       router.replace(pathname);
-    }
-  }, [isLoggedIn, username, searchParams, pathname, router]);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isLoggedIn, username, searchParams, pathname, router, t]);
 
 
   const handleCreateSubject = () => {
@@ -59,8 +82,10 @@ export default function RootLayoutClient({ children, isLoggedIn, username }: Roo
     pathname === "/about" ||
     pathname.startsWith("/mcqs");
 
-  const getCurrentPage = (): "home" | "mcqs" | "about" => {
+  const getCurrentPage = (): NavPage => {
     if (pathname.startsWith("/mcqs")) return "mcqs";
+    if (pathname.startsWith("/progress")) return "progress";
+    if (pathname.startsWith("/review")) return "review";
     if (pathname === "/about") return "about";
     return "home";
   };
@@ -80,14 +105,12 @@ export default function RootLayoutClient({ children, isLoggedIn, username }: Roo
         />
       )}
 
-      <main className={`min-h-screen ${darkMode ? "dark" : ""}`}>
-        <div
-          className={`min-h-screen transition-colors duration-300 ${
-            darkMode ? "bg-gray-950" : "bg-gray-50"
-          }`}
-        >
+      <main className="min-h-screen">
+        {/* Theme comes from the "dark" class on <html> (set before paint), so the
+            first paint already has the right colours. */}
+        <div className="min-h-screen bg-background text-foreground transition-colors duration-300">
           <div
-            className={`flex min-h-[calc(100vh-80px)] ${
+            className={`flex min-h-[calc(100vh-80px)] supports-[height:100dvh]:min-h-[calc(100dvh-80px)] ${
               gapFixPage ? "" : "pt-20"
             } relative`}
           >
@@ -107,7 +130,7 @@ export default function RootLayoutClient({ children, isLoggedIn, username }: Roo
                   !desktopSidebarOpen ? "-translate-x-full" : "translate-x-0"
                 } w-64`}
               >
-                <div className="w-64 h-full shadow-sm relative group border-r border-gray-200 dark:border-slate-700/50">
+                <div className="w-64 h-full shadow-sm relative group border-r">
                   <SubjectSidebar
                     darkMode={darkMode}
                     onCreateSubjectClick={handleCreateSubject}
@@ -116,12 +139,9 @@ export default function RootLayoutClient({ children, isLoggedIn, username }: Roo
                   {/* Floating Toggle Button */}
                   <button
                     onClick={() => setDesktopSidebarOpen(!desktopSidebarOpen)}
-                    className={`absolute top-10 -right-3.5 z-50 flex items-center justify-center w-7 h-7 rounded-lg border shadow-sm transition-all duration-300 ${
-                      darkMode 
-                        ? "bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700 hover:text-white" 
-                        : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-900"
-                    } ${!desktopSidebarOpen ? "translate-x-3.5" : ""}`}
-                    aria-label="Toggle Sidebar"
+                    className={`absolute top-10 -right-4 z-50 flex items-center justify-center size-8 rounded-lg border bg-card text-muted-foreground shadow-sm transition-transform duration-300 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none ${!desktopSidebarOpen ? "translate-x-4" : ""}`}
+                    aria-label={desktopSidebarOpen ? t("nav.hideSubjects") : t("nav.showSubjects")}
+                    aria-expanded={desktopSidebarOpen}
                   >
                     <ChevronLeft className={`w-4 h-4 transition-transform duration-300 ${!desktopSidebarOpen ? "rotate-180" : ""}`} />
                   </button>

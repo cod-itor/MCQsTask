@@ -4,80 +4,90 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  /* Updated color tokens for DITOR theme - indigo, teal, and neutral palette */
-  --background: oklch(0.98 0 0);
-  --foreground: oklch(0.15 0 0);
+  /* fastiMQ theme: brand blue/indigo on neutral slate. Contrast meets WCAG AA. */
+  --background: oklch(0.984 0.003 247.858); /* slate-50 */
+  --foreground: oklch(0.208 0.042 265.755); /* slate-900 */
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.15 0 0);
+  --card-foreground: oklch(0.208 0.042 265.755);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.15 0 0);
-  --primary: oklch(0.35 0.1 264);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.55 0.08 190);
-  --secondary-foreground: oklch(0.99 0 0);
-  --muted: oklch(0.92 0 0);
-  --muted-foreground: oklch(0.55 0 0);
-  --accent: oklch(0.92 0.02 180);
-  --accent-foreground: oklch(0.15 0 0);
+  --popover-foreground: oklch(0.208 0.042 265.755);
+  --primary: oklch(0.546 0.245 262.881); /* blue-600 */
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.968 0.007 247.896); /* slate-100 */
+  --secondary-foreground: oklch(0.279 0.041 260.031);
+  --muted: oklch(0.968 0.007 247.896);
+  --muted-foreground: oklch(0.446 0.043 257.281); /* slate-600 */
+  --accent: oklch(0.932 0.032 255.585); /* blue-100 */
+  --accent-foreground: oklch(0.379 0.146 265.522);
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.577 0.245 27.325);
-  --border: oklch(0.92 0 0);
-  --input: oklch(0.92 0 0);
-  --ring: oklch(0.35 0.1 264);
-  --chart-1: oklch(0.35 0.1 264);
-  --chart-2: oklch(0.5 0.15 180);
-  --chart-3: oklch(0.55 0.08 190);
-  --chart-4: oklch(0.45 0.08 270);
-  --chart-5: oklch(0.4 0.12 260);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.35 0.1 264);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.5 0.15 180);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.35 0.1 264);
+  --success: oklch(0.527 0.154 150.069); /* green-700 */
+  --warning: oklch(0.555 0.163 48.998); /* amber-700 */
+  --border: oklch(0.929 0.013 255.508); /* slate-200 */
+  --input: oklch(0.869 0.022 252.894); /* slate-300 */
+  --ring: oklch(0.546 0.245 262.881);
+  --brand-from: oklch(0.546 0.245 262.881); /* blue-600 */
+  --brand-to: oklch(0.511 0.262 276.966); /* indigo-600 */
+  --chart-1: oklch(0.546 0.245 262.881);
+  --chart-2: oklch(0.596 0.145 163.225);
+  --chart-3: oklch(0.558 0.288 302.321);
+  --chart-4: oklch(0.666 0.179 58.318);
+  --chart-5: oklch(0.511 0.262 276.966);
+  --radius: 0.75rem;
+  --sidebar: oklch(1 0 0);
+  --sidebar-foreground: oklch(0.208 0.042 265.755);
+  --sidebar-primary: oklch(0.546 0.245 262.881);
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.968 0.007 247.896);
+  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
+  --sidebar-border: oklch(0.929 0.013 255.508);
+  --sidebar-ring: oklch(0.546 0.245 262.881);
 }
 
 .dark {
-  --background: oklch(0.12 0 0);
-  --foreground: oklch(0.95 0 0);
-  --card: oklch(0.18 0 0);
-  --card-foreground: oklch(0.95 0 0);
-  --popover: oklch(0.18 0 0);
-  --popover-foreground: oklch(0.95 0 0);
-  --primary: oklch(0.65 0.1 264);
-  --primary-foreground: oklch(0.12 0 0);
-  --secondary: oklch(0.65 0.08 190);
-  --secondary-foreground: oklch(0.12 0 0);
-  --muted: oklch(0.28 0 0);
-  --muted-foreground: oklch(0.7 0 0);
-  --accent: oklch(0.28 0.05 180);
-  --accent-foreground: oklch(0.99 0 0);
-  --destructive: oklch(0.396 0.141 25.723);
-  --destructive-foreground: oklch(0.637 0.237 25.331);
-  --border: oklch(0.28 0 0);
-  --input: oklch(0.28 0 0);
-  --ring: oklch(0.65 0.1 264);
-  --chart-1: oklch(0.65 0.1 264);
-  --chart-2: oklch(0.55 0.15 180);
-  --chart-3: oklch(0.65 0.08 190);
-  --chart-4: oklch(0.6 0.08 270);
-  --chart-5: oklch(0.62 0.12 260);
-  --sidebar: oklch(0.18 0 0);
-  --sidebar-foreground: oklch(0.95 0 0);
-  --sidebar-primary: oklch(0.65 0.1 264);
-  --sidebar-primary-foreground: oklch(0.95 0 0);
-  --sidebar-accent: oklch(0.55 0.15 180);
-  --sidebar-accent-foreground: oklch(0.95 0 0);
-  --sidebar-border: oklch(0.28 0 0);
-  --sidebar-ring: oklch(0.65 0.1 264);
+  --background: oklch(0.129 0.042 264.695); /* slate-950 */
+  --foreground: oklch(0.968 0.007 247.896); /* slate-100 */
+  --card: oklch(0.208 0.042 265.755); /* slate-900 */
+  --card-foreground: oklch(0.968 0.007 247.896);
+  --popover: oklch(0.208 0.042 265.755);
+  --popover-foreground: oklch(0.968 0.007 247.896);
+  --primary: oklch(0.546 0.245 262.881); /* blue-600: white text stays AA */
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.279 0.041 260.031); /* slate-800 */
+  --secondary-foreground: oklch(0.968 0.007 247.896);
+  --muted: oklch(0.279 0.041 260.031);
+  --muted-foreground: oklch(0.704 0.04 256.788); /* slate-400 */
+  --accent: oklch(0.282 0.091 267.935); /* indigo-950-ish */
+  --accent-foreground: oklch(0.93 0.034 272.788);
+  --destructive: oklch(0.637 0.237 25.331);
+  --destructive-foreground: oklch(0.704 0.191 22.216);
+  --success: oklch(0.723 0.219 149.579); /* green-500 */
+  --warning: oklch(0.769 0.188 70.08); /* amber-500 */
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.623 0.214 259.815); /* blue-500 */
+  --brand-from: oklch(0.623 0.214 259.815); /* blue-500 */
+  --brand-to: oklch(0.585 0.233 277.117); /* indigo-500 */
+  --chart-1: oklch(0.623 0.214 259.815);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.627 0.265 303.9);
+  --chart-4: oklch(0.769 0.188 70.08);
+  --chart-5: oklch(0.585 0.233 277.117);
+  --sidebar: oklch(0.208 0.042 265.755);
+  --sidebar-foreground: oklch(0.968 0.007 247.896);
+  --sidebar-primary: oklch(0.623 0.214 259.815);
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.279 0.041 260.031);
+  --sidebar-accent-foreground: oklch(0.968 0.007 247.896);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.623 0.214 259.815);
 }
 
 @theme inline {
-  --font-sans: "Geist", "Geist Fallback";
-  --font-mono: "Geist Mono", "Geist Mono Fallback";
+  /* Noto Sans Khmer only covers Khmer characters (unicode-range), so the browser
+     downloads it only when Khmer text is on screen. */
+  --font-sans: "Geist", "Noto Sans Khmer", "Geist Fallback";
+  --font-mono: "Geist Mono", "Noto Sans Khmer", "Geist Mono Fallback";
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -94,6 +104,10 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-brand-from: var(--brand-from);
+  --color-brand-to: var(--brand-to);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -121,13 +135,7 @@
     @apply border-border outline-ring/50;
   }
   body {
-    /* Updated background image to use the actual teal waves image */
     @apply bg-background text-foreground;
-    background-image: url("/backgrounds/waves-teal.jpg");
-    background-attachment: fixed;
-    background-size: cover;
-    background-position: center;
-    background-repeat: no-repeat;
   }
 }
 
@@ -136,45 +144,40 @@ html {
   scroll-behavior: smooth;
 }
 
+/* Respect the OS "reduce motion" setting everywhere: no smooth scrolling, and
+   animations/transitions finish instantly. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 *[id] {
   scroll-margin-top: 80px;
 }
 
-/* Added semi-transparent white overlay on main content for better text readability */
-main {
-  background-color: rgba(255, 255, 255, 0.97);
-  background-attachment: scroll;
-}
 
-.dark main {
-  background-color: rgba(10, 15, 30, 0.97);
-}
 
-/* Exam mode styles - hide navigation and headers */
-body.exam-mode nav,
-body.exam-mode header,
-body.exam-mode .navbar {
+/* Exam mode (exams, the editors, and practice on phones): these screens are
+   full-screen overlays, so only the app's own navbar is hidden. Never target bare
+   elements like nav/header here: screens use them for their own toolbars. */
+body.exam-mode .app-navbar,
+body.exam-mode .app-navbar-spacer {
   display: none !important;
 }
 
 body.exam-mode {
   overflow-x: hidden;
-  margin: 0 !important;
-  padding: 0 !important;
 }
 
-/* Remove any top spacing in exam mode */
-body.exam-mode * {
-  margin-top: 0 !important;
-}
-
-body.exam-mode > div:first-child,
-body.exam-mode > main:first-child {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
-}
-
-/* Ensure exam container starts at top */
 html.exam-mode,
 body.exam-mode {
   scroll-padding-top: 0 !important;
@@ -189,4 +192,95 @@ body.exam-mode {
 * {
   -ms-overflow-style: none;  /* IE and Edge */
   scrollbar-width: none;  /* Firefox */
+}
+
+/* ---------------------------------------------------------------------------
+   Landing page motion. Only transform and opacity are animated.
+   --------------------------------------------------------------------------- */
+
+/* Hero background: one soft gradient layer drifting slowly (no blur filters).
+   Paused while the hero is off screen and with reduced motion. */
+.hero-aurora {
+  background:
+    radial-gradient(40% 50% at 18% 28%, color-mix(in oklab, var(--brand-from) 26%, transparent), transparent 70%),
+    radial-gradient(36% 46% at 82% 18%, color-mix(in oklab, var(--brand-to) 22%, transparent), transparent 70%),
+    radial-gradient(32% 40% at 62% 82%, color-mix(in oklab, oklch(0.72 0.14 200) 16%, transparent), transparent 70%);
+  animation: aurora-drift 18s ease-in-out infinite alternate;
+  will-change: transform;
+}
+[data-hero].is-offscreen .hero-aurora {
+  animation-play-state: paused;
+}
+@keyframes aurora-drift {
+  from { transform: translate3d(-3%, -2%, 0) scale(1); }
+  to { transform: translate3d(3%, 2%, 0) scale(1.08); }
+}
+@media (max-width: 767px) {
+  /* Phones: a lighter, static background. */
+  .hero-aurora { animation: none; }
+}
+
+/* Scroll reveal for content below the fold.
+   1) Browsers with scroll-driven animations: pure CSS, no JavaScript.
+   2) Others: a small IntersectionObserver adds .is-visible (see LandingEffects).
+      Content is only hidden once that script has run, so it never stays hidden. */
+@keyframes reveal-up {
+  from { opacity: 0; transform: translate3d(0, 24px, 0); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .reveal {
+      animation: reveal-up linear both;
+      animation-timeline: view();
+      animation-range: entry calc(var(--i, 0) * 4%) entry calc(45% + var(--i, 0) * 4%);
+    }
+  }
+  @supports not (animation-timeline: view()) {
+    .reveal-js .reveal {
+      transition: opacity 0.5s ease, transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+      transition-delay: calc(var(--i, 0) * 70ms);
+    }
+    .reveal-js .reveal:not(.is-visible) {
+      opacity: 0;
+      transform: translate3d(0, 24px, 0);
+    }
+  }
+}
+
+/* Touch screens: every button and menu item is at least 44 px tall (icon buttons
+   also 44 px wide), per WCAG target-size guidance. Mouse layouts are unchanged. */
+@media (pointer: coarse) {
+  [data-slot="button"],
+  [data-slot="dropdown-menu-item"],
+  [data-slot="select-trigger"],
+  [data-slot="tabs-trigger"] {
+    min-height: 2.75rem;
+  }
+  [data-slot="button"][class*="size-"] {
+    min-width: 2.75rem;
+  }
+}
+
+/* Khmer interface: the script stacks vowels and subscript consonants above and
+   below the line, so tight line-heights clip them and negative letter-spacing
+   breaks the clusters. Unlayered, so these win over Tailwind's utilities. */
+html:lang(km) body {
+  line-height: 1.7;
+}
+html:lang(km) :is(.leading-none, .leading-tight, .leading-snug) {
+  line-height: 1.5;
+}
+html:lang(km) :is(h1, h2, h3, h4, .leading-normal) {
+  line-height: 1.6;
+}
+html:lang(km) :is(.tracking-tight, .tracking-tighter, .tracking-wide, .tracking-wider, .tracking-widest) {
+  letter-spacing: normal;
+}
+html:lang(km) :is(.uppercase) {
+  text-transform: none;
+}
+/* Khmer is written without spaces between words: let long runs wrap. */
+html:lang(km) body {
+  overflow-wrap: break-word;
 }

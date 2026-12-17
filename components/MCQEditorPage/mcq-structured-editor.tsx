@@ -1,13 +1,11 @@
 "use client";
 
-import { Badge } from "@/components/ui/badge";
-
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { QuestionEditor } from "./question-editor";
-import { X } from "lucide-react";
-import { convertInternalIndexToUser } from "@/lib/mcq-validation";
+import { CheckCircle2, Pencil, SearchX, Trash2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
 import type { MCQ } from "@/lib/types";
 
 interface MCQStructuredEditorProps {
@@ -23,10 +21,18 @@ export function MCQStructuredEditor({
   darkMode,
   displayedMcqs,
 }: MCQStructuredEditorProps) {
+  const t = useT();
   const [expandedIndex, setExpandedIndex] = useState<number | null>(0);
   const [editingMcqIndex, setEditingMcqIndex] = useState<number | null>(null);
 
   const mcqsToDisplay = displayedMcqs || mcqs;
+
+  // Position of each question in the whole file, so numbers stay the same while searching.
+  const numberById = useMemo(() => {
+    const map = new Map<string, number>();
+    mcqs.forEach((m, i) => map.set(m.id, i + 1));
+    return map;
+  }, [mcqs]);
 
   const handleEditorSave = useCallback(
     (updatedMcq: MCQ) => {
@@ -86,30 +92,10 @@ export function MCQStructuredEditor({
       // questionNumber is 1-based (what user sees), convert to 0-based index
       const newIndex = questionNumber - 1;
 
-      console.log("=== Jump To Debug ===");
-      console.log("Question number entered:", questionNumber);
-      console.log("Converted to index:", newIndex);
-      console.log("Total displayed questions:", mcqsToDisplay.length);
-      console.log("Current editing index BEFORE:", editingMcqIndex);
-
       if (newIndex >= 0 && newIndex < mcqsToDisplay.length) {
-        console.log("Valid index, setting to:", newIndex);
-        const newMcq = mcqsToDisplay[newIndex];
-        console.log("New MCQ ID:", newMcq?.id);
-        console.log("New MCQ Question:", newMcq?.q?.substring(0, 50));
-
-        // Force update by setting to null first
-        setEditingMcqIndex(null);
-        setExpandedIndex(null);
-
-        // Use setTimeout to ensure state updates in sequence
-        setTimeout(() => {
-          setEditingMcqIndex(newIndex);
-          setExpandedIndex(newIndex);
-          console.log("State updated to index:", newIndex);
-        }, 0);
-      } else {
-        console.log("Invalid index - out of range");
+        // The editor is keyed by question id + index, so it remounts with the new question.
+        setEditingMcqIndex(newIndex);
+        setExpandedIndex(newIndex);
       }
     },
     [mcqsToDisplay]
@@ -117,9 +103,6 @@ export function MCQStructuredEditor({
 
   if (editingMcqIndex !== null && expandedIndex === editingMcqIndex) {
     const mcqToEdit = mcqsToDisplay[editingMcqIndex];
-    console.log("Rendering editor for index:", editingMcqIndex);
-    console.log("Question number shown:", editingMcqIndex + 1);
-    console.log("MCQ ID:", mcqToEdit?.id);
 
     return (
       <div className="space-y-4">
@@ -141,84 +124,94 @@ export function MCQStructuredEditor({
   }
 
   return (
-    <div className="space-y-4">
-      {mcqsToDisplay.map((mcq, displayIndex) => (
-        <Card
-          key={`mcq-${mcq.id || displayIndex}`}
-          className={`cursor-pointer transition-all ${
-            expandedIndex === displayIndex
-              ? darkMode
-                ? "border-blue-500 bg-slate-750"
-                : "border-blue-400 bg-blue-50"
-              : ""
-          } ${darkMode ? "bg-slate-800 border-slate-700" : ""}`}
-          onClick={() =>
-            setExpandedIndex(
-              expandedIndex === displayIndex ? null : displayIndex
-            )
-          }
-        >
-          <CardHeader>
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
-                <CardTitle className="text-base line-clamp-2">
-                  {mcq.q || "Untitled Question"}
-                </CardTitle>
-                <div className="flex gap-2 mt-2 flex-wrap">
-                  <Badge variant="outline" className="text-xs">
-                    {mcq.opts.length} options
-                  </Badge>
-                  <Badge
-                    className={`text-xs ${
-                      darkMode
-                        ? "bg-green-900 text-green-100"
-                        : "bg-green-100 text-green-800"
-                    }`}
-                  >
-                    Answer: {convertInternalIndexToUser(mcq.answer)}
-                  </Badge>
+    <div className="space-y-3">
+      {mcqsToDisplay.length > 0 && (
+        <ol className="space-y-3">
+          {mcqsToDisplay.map((mcq, displayIndex) => {
+            const number = numberById.get(mcq.id) ?? displayIndex + 1;
+            const selected = expandedIndex === displayIndex;
+            return (
+              <li
+                key={`mcq-${mcq.id || displayIndex}`}
+                className={cn(
+                  "group flex cursor-pointer items-start gap-3 rounded-xl border bg-card p-3 shadow-xs transition-colors duration-150 sm:p-4",
+                  selected
+                    ? "border-blue-500/60 ring-1 ring-blue-500/30"
+                    : "hover:border-foreground/20"
+                )}
+                onClick={() =>
+                  setExpandedIndex(
+                    expandedIndex === displayIndex ? null : displayIndex
+                  )
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-xs font-semibold text-blue-700 tabular-nums dark:text-blue-300"
+                >
+                  {number}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="line-clamp-3 font-medium break-words text-foreground">
+                    <span className="sr-only">{t("mcqEditor.srQuestionNumber", { number })}</span>
+                    {mcq.q || t("mcqEditor.untitledQuestion")}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2 text-xs">
+                    <span className="inline-flex items-center rounded-md border px-2 py-0.5 text-muted-foreground">
+                      {t("mcqEditor.optionCount", { count: mcq.opts.length })}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-success/10 px-2 py-0.5 font-medium text-success">
+                      <CheckCircle2 className="size-3" aria-hidden="true" />
+                      {t("mcqEditor.answerLabel", { label: String.fromCharCode(65 + mcq.answer) })}
+                    </span>
+                  </div>
                 </div>
-              </div>
-              <div className="flex gap-2 flex-shrink-0">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setExpandedIndex(displayIndex);
-                    setEditingMcqIndex(displayIndex);
-                  }}
-                  className={`text-blue-500 hover:bg-blue-50 hover:text-blue-600 ${
-                    darkMode ? "hover:bg-slate-700" : ""
-                  }`}
-                >
-                  Edit
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removeMCQ(displayIndex);
-                  }}
-                  className="text-red-500 hover:bg-red-50 hover:text-red-600"
-                >
-                  <X className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
-          </CardHeader>
-        </Card>
-      ))}
+                <div className="flex shrink-0 gap-1">
+                  <Button
+                    variant="ghost"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedIndex(displayIndex);
+                      setEditingMcqIndex(displayIndex);
+                    }}
+                    aria-label={t("mcqEditor.editQuestion", { number })}
+                    className="size-11 px-0 text-blue-700 hover:bg-blue-500/10 hover:text-blue-800 sm:w-auto sm:px-3 md:h-9 dark:text-blue-300 dark:hover:text-blue-200"
+                  >
+                    <Pencil aria-hidden="true" />
+                    <span className="hidden sm:inline">{t("common.edit")}</span>
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeMCQ(displayIndex);
+                    }}
+                    aria-label={t("mcqEditor.removeQuestionNumber", { number })}
+                    title={t("mcqEditor.removeQuestion")}
+                    className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-9"
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
 
       {mcqsToDisplay.length === 0 && (
-        <Card className={darkMode ? "bg-slate-800 border-slate-700" : ""}>
-          <CardContent className="p-8 text-center text-muted-foreground">
+        <div className="flex flex-col items-center rounded-xl border border-dashed bg-card px-6 py-10 text-center">
+          <SearchX className="mb-3 size-8 text-muted-foreground" aria-hidden="true" />
+          <p className="font-medium">
+            {mcqs.length > 0 ? t("mcqEditor.noMatchTitle") : t("mcqEditor.emptyTitle")}
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
             {mcqs.length > 0
-              ? "No MCQs match your search."
-              : "No MCQs yet. Import or create MCQs to begin editing."}
-          </CardContent>
-        </Card>
+              ? t("mcqEditor.noMatchBody")
+              : t("mcqEditor.emptyListBody")}
+          </p>
+        </div>
       )}
     </div>
   );

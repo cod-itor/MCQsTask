@@ -1,4 +1,5 @@
 import type { MCQ } from "./types"
+import { createTranslator, type TFunction } from "./i18n/translate"
 
 export interface ValidationError {
   mcqIndex: number
@@ -12,41 +13,77 @@ export interface ValidationResult {
   mcqs?: MCQ[]
 }
 
+export interface ValidateMCQsOptions {
+  /**
+   * Also accept the answer as the text of the correct option (the format shown in
+   * "How to import"). Used for file imports only; saved data always uses an index.
+   */
+  allowAnswerText?: boolean
+}
+
+const normalizeText = (value: unknown) =>
+  typeof value === "string" ? value.trim().toLowerCase() : ""
+
+/** Finds the option index for an answer given as option text, or -1. */
+function findAnswerIndex(options: unknown[], answerText: string): number {
+  const exact = options.findIndex((opt) => opt === answerText)
+  if (exact !== -1) return exact
+  const wanted = normalizeText(answerText)
+  return options.findIndex((opt) => normalizeText(opt) === wanted)
+}
+
 /**
  * Validates MCQs with strict rules
  * - Correct answer must exist in options array
- * - Correct answer must be 0-based index
+ * - Correct answer must be 0-based index (or the option text, when allowAnswerText is set)
  * - All required fields must be present
  */
-export function validateMCQs(data: any[]): ValidationResult {
+export function validateMCQs(
+  data: any[],
+  { allowAnswerText = false }: ValidateMCQsOptions = {},
+  t: TFunction = createTranslator("en")
+): ValidationResult {
   const errors: ValidationError[] = []
   const mcqs: MCQ[] = []
 
   if (!Array.isArray(data)) {
     return {
       isValid: false,
-      errors: [{ mcqIndex: -1, field: "root", message: "Input must be an array of MCQs" }],
+      errors: [{ mcqIndex: -1, field: "root", message: t("mcqValidation.notArray") }],
     }
   }
 
   if (data.length === 0) {
     return {
       isValid: false,
-      errors: [{ mcqIndex: -1, field: "root", message: "Please provide at least one MCQ" }],
+      errors: [{ mcqIndex: -1, field: "root", message: t("mcqValidation.empty") }],
     }
   }
 
   data.forEach((item: any, index: number) => {
     const question = item.q || item.question
     const options = item.opts || item.options
-    const correctAnswer = item.answer !== undefined ? item.answer : item.correctAnswer
+    let correctAnswer = item.answer !== undefined ? item.answer : item.correctAnswer
+
+    if (allowAnswerText && typeof correctAnswer === "string" && Array.isArray(options)) {
+      const answerIndex = findAnswerIndex(options, correctAnswer)
+      if (answerIndex === -1) {
+        errors.push({
+          mcqIndex: index,
+          field: "answer",
+          message: t("mcqValidation.answerNoMatch", { answer: correctAnswer }),
+        })
+        return
+      }
+      correctAnswer = answerIndex
+    }
 
     // Check required fields
     if (!question) {
       errors.push({
         mcqIndex: index,
         field: "q",
-        message: "Question text is required",
+        message: t("mcqValidation.questionRequired"),
       })
     }
 
@@ -54,19 +91,19 @@ export function validateMCQs(data: any[]): ValidationResult {
       errors.push({
         mcqIndex: index,
         field: "opts",
-        message: "Options array is required",
+        message: t("mcqValidation.optionsRequired"),
       })
     } else if (!Array.isArray(options)) {
       errors.push({
         mcqIndex: index,
         field: "opts",
-        message: "Options must be an array",
+        message: t("mcqValidation.optionsNotArray"),
       })
     } else if (options.length < 2) {
       errors.push({
         mcqIndex: index,
         field: "opts",
-        message: "At least 2 options are required",
+        message: t("mcqValidation.minOptions"),
       })
     }
 
@@ -74,20 +111,20 @@ export function validateMCQs(data: any[]): ValidationResult {
       errors.push({
         mcqIndex: index,
         field: "answer",
-        message: "Correct answer index is required",
+        message: t("mcqValidation.answerRequired"),
       })
     } else if (!Number.isInteger(correctAnswer)) {
       errors.push({
         mcqIndex: index,
         field: "answer",
-        message: "Correct answer must be an integer",
+        message: t("mcqValidation.answerNotInteger"),
       })
     } else if (options && Array.isArray(options)) {
       if (correctAnswer < 0 || correctAnswer >= options.length) {
         errors.push({
           mcqIndex: index,
           field: "answer",
-          message: `Correct answer index (${correctAnswer}) is out of range. Valid range: 0-${options.length - 1}`,
+          message: t("mcqValidation.answerOutOfRange", { answer: correctAnswer, max: options.length - 1 }),
         })
       }
     }
@@ -100,6 +137,10 @@ export function validateMCQs(data: any[]): ValidationResult {
         opts: options,
         answer: correctAnswer,
         explanation: item.explanation || "",
+        // Optional study tips: keep them when present.
+        ...(item.easy ? { easy: item.easy } : {}),
+        ...(item.keywords ? { keywords: item.keywords } : {}),
+        ...(item.memory ? { memory: item.memory } : {}),
       })
     }
   })

@@ -3,8 +3,20 @@
 import { useState } from "react";
 import { useSubjects } from "@/lib/subject-context";
 import { Button } from "@/components/ui/button";
-import { X, Loader2 } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { toast } from "sonner";
+import { truncateName } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import { OfflineError } from "@/lib/offline/require-online";
 
 interface CreateSubjectModalProps {
   onClose: () => void;
@@ -15,6 +27,7 @@ export default function CreateSubjectModal({
   onClose,
   darkMode,
 }: CreateSubjectModalProps) {
+  const t = useT();
   const { createSubject } = useSubjects();
   const [subjectName, setSubjectName] = useState("");
   const [error, setError] = useState("");
@@ -22,192 +35,81 @@ export default function CreateSubjectModal({
   const [isLoading, setIsLoading] = useState(false);
 
   const handleCreate = async () => {
-    if (!subjectName.trim()) {
-      setError("Subject name is required");
+    const name = subjectName.trim();
+    if (!name) {
+      setError(t("createSubject.errorEmpty"));
       return;
     }
 
-    if (subjectName.trim().length < 2) {
-      setError("Subject name must be at least 2 characters");
+    if (name.length < 2) {
+      setError(t("createSubject.errorTooShort"));
       return;
     }
 
+    setError("");
     setIsLoading(true);
     try {
-      await createSubject(subjectName.trim());
-      toast.success(`Subject "${subjectName.trim()}" created successfully!`);
+      await createSubject(name);
+      toast.success(t("createSubject.created", { name: truncateName(name) }));
       setSubjectName("");
       onClose();
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to create subject");
-      setError(err?.message || "Failed to create subject");
+    } catch (err) {
+      // Server details aren't shown to users; keep the dialog open to retry.
+      setError(err instanceof OfflineError ? err.message : t("createSubject.errorFailed"));
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
-      handleCreate();
-    } else if (e.key === "Escape") {
-      onClose();
-    }
-  };
-
   return (
-    <div
-      className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4"
-      onClick={onClose}
-    >
-      <div
-        className={`${
-          darkMode
-            ? "bg-slate-800 border-slate-700"
-            : "bg-white border-gray-200"
-        } rounded-xl shadow-2xl w-full max-w-md border`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div
-          className={`flex items-start justify-between p-6 pb-4 border-b ${
-            darkMode ? "border-slate-700" : "border-gray-200"
-          }`}
+    <Dialog open onOpenChange={(open) => !open && !isLoading && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("createSubject.title")}</DialogTitle>
+          <DialogDescription>
+            {t("createSubject.description")}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleCreate();
+          }}
         >
-          <div className="pr-2">
-            <h2
-              className={`text-2xl font-bold ${
-                darkMode ? "text-slate-100" : "text-gray-900"
-              }`}
-            >
-              Create New Subject
-            </h2>
-            <p
-              className={`text-sm mt-1 ${
-                darkMode ? "text-slate-400" : "text-gray-500"
-              }`}
-            >
-              Add a new subject to organize your questions
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onClose}
-            className={`h-8 w-8 p-0 rounded-full ${
-              darkMode
-                ? "text-slate-400 hover:bg-slate-700 hover:text-slate-200"
-                : "text-gray-500 hover:bg-gray-100"
-            }`}
-          >
-            <X className="w-4 h-4" />
-          </Button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 space-y-4">
           <div className="space-y-2">
-            <label
-              htmlFor="subject-name"
-              className={`block text-sm font-semibold ${
-                darkMode ? "text-slate-200" : "text-gray-700"
-              }`}
-            >
-              Subject Name
-            </label>
-            <input
+            <Label htmlFor="subject-name">{t("createSubject.nameLabel")}</Label>
+            <Input
               id="subject-name"
               autoFocus
-              type="text"
-              placeholder="e.g., Biology, Chemistry, Physics"
               value={subjectName}
+              maxLength={200}
+              placeholder={t("createSubject.namePlaceholder")}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "subject-name-error" : undefined}
+              className="h-11"
               onChange={(e) => {
                 setSubjectName(e.target.value);
-                setError("");
+                if (error) setError("");
               }}
-              onKeyDown={handleKeyDown}
-              className={`w-full px-4 py-3 rounded-lg text-base transition-all ${
-                darkMode
-                  ? "bg-slate-900 text-slate-100 border border-slate-600 placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-                  : "bg-white border border-gray-300 text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-              } ${
-                error ? (darkMode ? "border-red-500" : "border-red-500") : ""
-              }`}
             />
-            {error && (
-              <p
-                className={`text-sm font-medium ${
-                  darkMode ? "text-red-400" : "text-red-600"
-                }`}
-              >
+            {error ? (
+              <p id="subject-name-error" role="alert" className="text-xs font-medium text-destructive dark:text-red-400">
                 {error}
               </p>
-            )}
+            ) : null}
           </div>
-
-          {/* Tip box */}
-          <div
-            className={`p-3 rounded-lg text-sm ${
-              darkMode
-                ? "bg-blue-900/20 text-blue-300"
-                : "bg-blue-50 text-blue-700"
-            }`}
-          >
-            <p className="font-medium mb-1">💡 Tip</p>
-            <p>
-              Press{" "}
-              <kbd
-                className={`px-1.5 py-0.5 rounded text-xs font-mono ${
-                  darkMode ? "bg-slate-700" : "bg-white"
-                }`}
-              >
-                Enter
-              </kbd>{" "}
-              to create or{" "}
-              <kbd
-                className={`px-1.5 py-0.5 rounded text-xs font-mono ${
-                  darkMode ? "bg-slate-700" : "bg-white"
-                }`}
-              >
-                Esc
-              </kbd>{" "}
-              to cancel
-            </p>
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div
-          className={`flex gap-3 p-6 pt-4 border-t ${
-            darkMode ? "border-slate-700" : "border-gray-200"
-          }`}
-        >
-          <Button
-            variant="outline"
-            onClick={onClose}
-            className={`flex-1 h-11 text-base font-semibold ${
-              darkMode
-                ? "bg-slate-700 border-slate-600 hover:bg-slate-600 text-slate-200"
-                : "border-gray-300 hover:bg-gray-50"
-            }`}
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={handleCreate}
-            disabled={!subjectName.trim() || isLoading}
-            className="flex-1 h-11 text-base font-semibold bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="w-5 h-5 mr-2 animate-spin" />
-                Creating...
-              </>
-            ) : (
-              "Create Subject"
-            )}
-          </Button>
-        </div>
-      </div>
-    </div>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button type="button" variant="outline" className="h-11 sm:h-9" onClick={onClose} disabled={isLoading}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" className="h-11 sm:h-9" pending={isLoading} pendingText={t("createSubject.creating")}>
+              {t("createSubject.submit")}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

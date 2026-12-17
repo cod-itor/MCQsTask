@@ -3,7 +3,6 @@
 import MCQsPage from "@/components/pages/mcqs-page"
 import { useRouter } from "next/navigation"
 import { useDarkMode } from "@/lib/dark-mode-context"
-import { motion } from "framer-motion"
 
 export default function MCQsHub() {
   const router = useRouter()
@@ -50,7 +49,7 @@ export default function MCQsHub() {
   }
 
   return (
-    <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
+    <div className="animate-in fade-in slide-in-from-bottom-2 duration-300 motion-reduce:animate-none">
       <MCQsPage
         onStartPractice={handleStartPractice}
         onStartExam={handleStartExam}
@@ -63,6 +62,6 @@ export default function MCQsHub() {
         onCreateSubject={handleCreateSubject}
         onOpenMobileSidebar={handleOpenMobileSidebar}
       />
-    </motion.div>
+    </div>
   )
 }

@@ -2,8 +2,10 @@
 
 import type React from "react";
 
-import { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useId, useState } from "react";
+import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
 import type { MCQ } from "@/lib/types";
 
 interface MCQJSONEditorProps {
@@ -15,10 +17,12 @@ interface MCQJSONEditorProps {
 export function MCQJSONEditor({
   mcqs,
   onChange,
-  darkMode,
 }: MCQJSONEditorProps) {
+  const t = useT();
   const [jsonText, setJsonText] = useState(JSON.stringify(mcqs, null, 2));
   const [error, setError] = useState("");
+  const id = useId();
+  const statusId = `${id}-status`;
 
   const handleJsonChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const text = e.target.value;
@@ -27,46 +31,78 @@ export function MCQJSONEditor({
 
     try {
       const parsed = JSON.parse(text);
-      if (Array.isArray(parsed)) {
-        // Basic validation
-        const validMcqs = parsed.filter(
-          (item: any) =>
+      if (!Array.isArray(parsed)) {
+        setError(t("mcqEditor.jsonNotArray"));
+        return;
+      }
+      // Basic validation
+      const invalidCount = parsed.filter(
+        (item: any) =>
+          !(
+            item &&
             item.q &&
             item.opts &&
             Array.isArray(item.opts) &&
             typeof item.answer === "number"
-        );
-        if (validMcqs.length === parsed.length) {
-          onChange(parsed);
-        }
+          )
+      ).length;
+      if (invalidCount > 0) {
+        setError(t("mcqEditor.jsonInvalidItems", { count: invalidCount }));
+        return;
       }
+      // Every question needs a unique id: the visual editor edits and deletes by id.
+      const usedIds = new Set<string>();
+      const withIds = parsed.map((item: any, index: number) => {
+        let id = typeof item.id === "string" && item.id ? item.id : mcqs[index]?.id;
+        if (!id || usedIds.has(id)) id = crypto.randomUUID();
+        usedIds.add(id);
+        return id === item.id ? item : { ...item, id };
+      });
+      onChange(withIds);
     } catch {
-      setError("Invalid JSON");
+      setError(t("mcqEditor.jsonInvalid"));
     }
   };
 
   return (
-    <Card className={darkMode ? "bg-slate-800 border-slate-700" : ""}>
-      <CardHeader>
-        <CardTitle>Raw JSON Editor</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Advanced: Edit MCQs directly as JSON. Changes sync automatically to
-          the guided editor.
-        </p>
-        <textarea
-          value={jsonText}
-          onChange={handleJsonChange}
-          placeholder="Edit JSON here..."
-          className={`w-full h-96 p-3 border rounded-lg font-mono text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-            darkMode
-              ? "bg-slate-900 border-slate-600 text-slate-100"
-              : "border-gray-300"
-          } ${error ? "border-red-500 focus:ring-red-500" : ""}`}
-        />
-        {error && <p className="text-sm text-red-500">{error}</p>}
-      </CardContent>
-    </Card>
+    <section className="rounded-xl border bg-card p-4 shadow-xs sm:p-6" aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`} className="text-base font-semibold">
+        {t("mcqEditor.rawJson")}
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {t("mcqEditor.rawJsonHint")}
+      </p>
+      <label htmlFor={`${id}-input`} className="sr-only">
+        {t("mcqEditor.jsonLabel")}
+      </label>
+      <textarea
+        id={`${id}-input`}
+        value={jsonText}
+        onChange={handleJsonChange}
+        placeholder={t("mcqEditor.jsonPlaceholder")}
+        spellCheck={false}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={statusId}
+        className={cn(
+          "mt-4 block h-96 w-full resize-y rounded-lg border border-input bg-background p-3 font-mono text-sm text-foreground transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30",
+          error && "border-destructive focus-visible:border-destructive focus-visible:ring-destructive/20"
+        )}
+      />
+      <p
+        id={statusId}
+        aria-live="polite"
+        className={cn(
+          "mt-3 flex items-start gap-2 text-sm",
+          error ? "text-destructive dark:text-red-400" : "text-muted-foreground"
+        )}
+      >
+        {error ? (
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+        )}
+        <span className="min-w-0 break-words">{error || t("mcqEditor.jsonValid")}</span>
+      </p>
+    </section>
   );
 }

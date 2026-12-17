@@ -1,23 +1,28 @@
 import type { ReadingValidationResult } from "./reading-validation"
 import { validateReadingPassages } from "./reading-validation"
 import { sanitizeParsedJSON } from "./utils"
+import { createTranslator, type TFunction } from "./i18n/translate"
 
-export async function parseReadingJSONFile(file: File): Promise<ReadingValidationResult> {
+export async function parseReadingJSONFile(
+  file: File,
+  t: TFunction = createTranslator("en")
+): Promise<ReadingValidationResult> {
   try {
     const text = await file.text()
     const data = JSON.parse(text)
     const sanitizedData = sanitizeParsedJSON(data)
-    return validateReadingPassages(sanitizedData)
+    // Imports may use the "How to import" format (title, q, no ids).
+    return validateReadingPassages(sanitizedData, { allowImportAliases: true }, t)
   } catch (error) {
     if (error instanceof SyntaxError) {
       return {
         isValid: false,
-        errors: [{ passageIndex: -1, field: "file", message: `JSON parsing error: ${error.message}` }],
+        errors: [{ passageIndex: -1, field: "file", message: t("readingValidation.jsonParseError", { error: error.message }) }],
       }
     }
     return {
       isValid: false,
-      errors: [{ passageIndex: -1, field: "file", message: "Failed to read file" }],
+      errors: [{ passageIndex: -1, field: "file", message: t("readingValidation.readFailed") }],
     }
   }
 }

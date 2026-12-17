@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSubjects } from "@/lib/subject-context";
 import ExamSetup from "@/components/pages/exam-setup";
 import ExamTest from "@/components/pages/exam-test";
 import type { ExamState } from "@/lib/types";
 import { useDarkMode } from "@/lib/dark-mode-context";
+import { shuffleArray } from "@/lib/shuffle";
+import { useAttemptSaver } from "@/lib/progress/use-attempt-saver";
 
 export default function ExamPage() {
   const router = useRouter();
@@ -14,20 +16,16 @@ export default function ExamPage() {
   const [examState, setExamState] = useState<ExamState | null>(null);
   const [showSetup, setShowSetup] = useState(true);
   const { darkMode } = useDarkMode();
-
-  // Shuffle function using Fisher-Yates algorithm
-  const shuffleArray = <T,>(array: T[]): T[] => {
-    const shuffled = [...array];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-    return shuffled;
-  };
+  const saveAttempt = useAttemptSaver();
+  // The set the exam was started from, and whether its attempt was saved.
+  const examSetIdRef = useRef<string | null>(null);
+  const attemptSavedRef = useRef(false);
 
   const handleStartExam = (duration: number, numQuestions: number) => {
     const currentSet = getMcqSet(activeSubjectId, activeMcqSetId);
     const allMcqs = currentSet ? currentSet.mcqs : [];
+    examSetIdRef.current = currentSet?.id ?? null;
+    attemptSavedRef.current = false;
 
     // Shuffle and select questions
     const shuffledMcqs = shuffleArray(allMcqs);
@@ -64,11 +62,40 @@ export default function ExamPage() {
     setShowSetup(false);
   };
 
+  // Functional updates keep the timer and answer clicks from overwriting each other.
+  const updateExamState = useCallback(
+    (update: (prev: ExamState) => ExamState) =>
+      setExamState((prev) => (prev ? update(prev) : prev)),
+    []
+  );
+
   const handleExamComplete = () => {
     if (examState) {
       sessionStorage.setItem("examState", JSON.stringify(examState));
+      // Save to Progress in the background (never blocks the results page).
+      if (!attemptSavedRef.current && examSetIdRef.current) {
+        attemptSavedRef.current = true;
+        const results = examState.questions.map((q, i) => ({
+          questionId: q.id,
+          correct: examState.answers[i] === q.answer,
+        }));
+        saveAttempt({
+          practiceSetId: examSetIdRef.current,
+          mode: "exam",
+          score: results.filter((r) => r.correct).length,
+          total: results.length,
+          durationMs: Math.max(0, Date.now() - examState.startTime),
+          results: results.filter((r) => typeof r.questionId === "string" && r.questionId !== ""),
+        });
+      }
     }
     router.push("/mcqs/results");
+  };
+
+  // Leaving the exam from the "Leave Exam?" dialog: back to the dashboard, no results.
+  const handleExitExam = () => {
+    setExamState(null);
+    router.push("/mcqs");
   };
 
   const handleBack = () => {
@@ -99,8 +126,9 @@ export default function ExamPage() {
     return (
       <ExamTest
         state={examState}
-        setState={setExamState}
+        setState={updateExamState}
         onComplete={handleExamComplete}
+        onExit={handleExitExam}
         onOpenMobileSidebar={handleOpenMobileSidebar}
         darkMode={darkMode}
       />

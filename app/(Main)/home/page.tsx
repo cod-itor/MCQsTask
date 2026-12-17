@@ -1,14 +1,9 @@
-"use client"
+import { Landing } from "@/components/landing/landing"
+import { getCurrentUser } from "@/lib/supabase/get-user"
 
-import HomeLanding from "@/components/pages/home-landing"
-import { useDarkMode } from "@/lib/dark-mode-context"
-import { motion } from "framer-motion"
-
-export default function HomePage() {
-  const { darkMode } = useDarkMode()
-  return (
-    <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-      <HomeLanding darkMode={darkMode} />
-    </motion.div>
-  )
+// Server-rendered landing page: no client animation library is loaded here.
+export default async function HomePage() {
+  // Shared with the layout through React.cache (no extra auth request).
+  const user = await getCurrentUser()
+  return <Landing isLoggedIn={!!user} />
 }

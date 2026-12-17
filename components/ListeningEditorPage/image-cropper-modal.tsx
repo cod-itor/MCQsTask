@@ -3,8 +3,13 @@
 import React, { useState, useRef } from 'react';
 import ReactCrop, { Crop, PixelCrop } from 'react-image-crop';
 import 'react-image-crop/dist/ReactCrop.css';
+import { toast } from "sonner";
+import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/translate";
 
 interface ImageCropperModalProps {
   isOpen: boolean;
@@ -49,7 +54,15 @@ async function getCroppedImg(
   return canvas.toDataURL('image/jpeg', 0.9);
 }
 
-export function ImageCropperModal({ isOpen, onClose, imageSrc, onCropComplete, darkMode }: ImageCropperModalProps) {
+const ASPECTS: { label: string; labelKey?: MessageKey; value: number | undefined }[] = [
+  { label: "16:9", value: 16 / 9 },
+  { label: "4:3", value: 4 / 3 },
+  { label: "1:1", value: 1 },
+  { label: "Free", labelKey: "cropper.free", value: undefined },
+];
+
+export function ImageCropperModal({ isOpen, onClose, imageSrc, onCropComplete }: ImageCropperModalProps) {
+  const t = useT();
   const [aspect, setAspect] = useState<number | undefined>(16 / 9);
   const [crop, setCrop] = useState<Crop>();
   const [completedCrop, setCompletedCrop] = useState<PixelCrop | null>(null);
@@ -65,6 +78,7 @@ export function ImageCropperModal({ isOpen, onClose, imageSrc, onCropComplete, d
       onClose();
     } catch (e) {
       console.error(e);
+      toast.error(t("cropper.failed"));
     } finally {
       setIsProcessing(false);
     }
@@ -72,32 +86,46 @@ export function ImageCropperModal({ isOpen, onClose, imageSrc, onCropComplete, d
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className={`max-w-4xl h-[90vh] flex flex-col ${darkMode ? "bg-slate-900 border-slate-700 text-white" : ""}`}>
+      <DialogContent className="flex max-h-[90vh] w-[calc(100%-2rem)] flex-col overflow-y-auto overscroll-contain sm:max-w-4xl supports-[height:100dvh]:max-h-[90dvh]">
         <DialogHeader>
-          <DialogTitle>Adjust Image</DialogTitle>
+          <DialogTitle>{t("cropper.title")}</DialogTitle>
+          <DialogDescription>{t("cropper.description")}</DialogDescription>
         </DialogHeader>
-        
-        <div className="relative flex-1 bg-black/5 rounded-md overflow-hidden flex flex-col items-center justify-center p-4">
-          <div className="flex gap-2 mb-4">
-            <Button size="sm" variant={aspect === 16/9 ? "default" : "outline"} onClick={() => setAspect(16/9)}>16:9</Button>
-            <Button size="sm" variant={aspect === 4/3 ? "default" : "outline"} onClick={() => setAspect(4/3)}>4:3</Button>
-            <Button size="sm" variant={aspect === 1 ? "default" : "outline"} onClick={() => setAspect(1)}>1:1</Button>
-            <Button size="sm" variant={aspect === undefined ? "default" : "outline"} onClick={() => setAspect(undefined)}>Free</Button>
+
+        <div className="flex min-h-0 flex-1 flex-col items-center gap-4 rounded-lg bg-muted/60 p-3 sm:p-4">
+          <div role="group" aria-label={t("cropper.aspectRatio")} className="flex flex-wrap justify-center gap-2">
+            {ASPECTS.map((option) => {
+              const selected = aspect === option.value;
+              return (
+                <Button
+                  key={option.label}
+                  variant={selected ? "default" : "outline"}
+                  aria-pressed={selected}
+                  onClick={() => setAspect(option.value)}
+                  className={cn("h-11 min-w-16 md:h-8", selected && "gap-1")}
+                >
+                  {selected && <Check aria-hidden="true" />}
+                  {option.labelKey ? t(option.labelKey) : option.label}
+                </Button>
+              );
+            })}
           </div>
-          <ReactCrop 
-            crop={crop} 
+          <ReactCrop
+            crop={crop}
             aspect={aspect}
-            onChange={(_, percentCrop) => setCrop(percentCrop)} 
+            onChange={(_, percentCrop) => setCrop(percentCrop)}
             onComplete={(c) => setCompletedCrop(c)}
             className="max-h-full"
           >
-            <img 
+            {/* eslint-disable-next-line @next/next/no-img-element -- local data URL for the cropper */}
+            <img
               ref={imgRef}
-              src={imageSrc} 
-              alt="Crop preview" 
-              className="max-h-[55vh] object-contain"
-              onLoad={(e) => {
-                const { width, height } = e.currentTarget;
+              src={imageSrc}
+              // Stored images come from Supabase Storage: allow reading their pixels for cropping.
+              crossOrigin={imageSrc.startsWith("data:") ? undefined : "anonymous"}
+              alt={t("cropper.imageAlt")}
+              className="max-h-[55vh] object-contain supports-[height:100dvh]:max-h-[55dvh]"
+              onLoad={() => {
                 // Default crop area covering most of the image
                 setCrop({
                   unit: '%',
@@ -110,13 +138,18 @@ export function ImageCropperModal({ isOpen, onClose, imageSrc, onCropComplete, d
             />
           </ReactCrop>
         </div>
-        
-        <DialogFooter className="mt-4">
-          <Button variant="outline" onClick={onClose} disabled={isProcessing} className={darkMode ? "bg-slate-800 border-slate-700 text-white hover:bg-slate-700" : ""}>
-            Cancel
+
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={onClose} disabled={isProcessing} className="h-11 md:h-9">
+            {t("common.cancel")}
           </Button>
-          <Button onClick={handleSave} disabled={isProcessing} className="bg-blue-600 hover:bg-blue-700 text-white">
-            {isProcessing ? "Processing..." : "Save Image"}
+          <Button
+            onClick={handleSave}
+            pending={isProcessing}
+            pendingText={t("common.saving")}
+            className="h-11 bg-violet-600 text-white hover:bg-violet-700 md:h-9"
+          >
+            {t("cropper.save")}
           </Button>
         </DialogFooter>
       </DialogContent>

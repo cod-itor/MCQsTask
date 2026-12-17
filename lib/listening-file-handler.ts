@@ -1,23 +1,27 @@
 import type { ValidationResult } from "./listening-validation"
 import { validateListeningQuestions } from "./listening-validation"
 import { sanitizeParsedJSON } from "./utils"
+import { createTranslator, type TFunction } from "./i18n/translate"
 
-export async function parseListeningJSONFile(file: File): Promise<ValidationResult> {
+export async function parseListeningJSONFile(
+  file: File,
+  t: TFunction = createTranslator("en")
+): Promise<ValidationResult> {
   try {
     const text = await file.text()
     const data = JSON.parse(text)
     const sanitizedData = sanitizeParsedJSON(data)
-    return validateListeningQuestions(sanitizedData)
+    return validateListeningQuestions(sanitizedData, t)
   } catch (error) {
     if (error instanceof SyntaxError) {
       return {
         isValid: false,
-        errors: [{ questionIndex: -1, field: "file", message: `JSON parsing error: ${error.message}` }],
+        errors: [{ questionIndex: -1, field: "file", message: t("listeningValidation.jsonParseError", { error: error.message }) }],
       }
     }
     return {
       isValid: false,
-      errors: [{ questionIndex: -1, field: "file", message: "Failed to read file" }],
+      errors: [{ questionIndex: -1, field: "file", message: t("listeningValidation.readFailed") }],
     }
   }
 }

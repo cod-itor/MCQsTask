@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ExamState } from "@/lib/types";
+import { SafeHtml } from "@/components/safe-html";
+import { useT } from "@/lib/i18n/client";
 
 interface ResultsProps {
   state: ExamState;
@@ -18,6 +20,7 @@ export default function Results({
   darkMode,
   onOpenMobileSidebar,
 }: ResultsProps) {
+  const t = useT();
   const [reviewing, setReviewing] = useState(false);
   const [reviewIndex, setReviewIndex] = useState(0);
   const [filter, setFilter] = useState<"all" | "correct" | "incorrect">("all");
@@ -26,7 +29,8 @@ export default function Results({
     (q, i) => state.answers[i] === q.answer
   ).length;
   const incorrect = state.questions.length - correct;
-  const percentage = Math.round((correct / state.questions.length) * 100);
+  const percentage =
+    state.questions.length > 0 ? Math.round((correct / state.questions.length) * 100) : 0;
 
   const filteredQuestions = state.questions
     .map((q, idx) => ({ q, idx }))
@@ -37,10 +41,10 @@ export default function Results({
       return true;
     });
 
-  const mappedIndex = filteredQuestions[reviewIndex]?.idx || 0;
+  const mappedIndex = filteredQuestions[reviewIndex]?.idx ?? 0;
   const current = state.questions[mappedIndex];
   const userAnswer = state.answers[mappedIndex];
-  const isCorrect = userAnswer === current.answer;
+  const isCorrect = current ? userAnswer === current.answer : false;
 
   const handleExport = () => {
     const exportData = {
@@ -50,7 +54,8 @@ export default function Results({
       date: new Date().toLocaleString(),
       answers: state.questions.map((q, idx) => ({
         question: q.q,
-        yourAnswer: q.opts[userAnswer],
+        // Each question's own answer (null when it wasn't answered).
+        yourAnswer: state.answers[idx] !== undefined ? q.opts[state.answers[idx]] : null,
         correctAnswer: q.opts[q.answer],
         correct: state.answers[idx] === q.answer,
       })),
@@ -69,10 +74,8 @@ export default function Results({
 
   return (
     <div
-      className={`min-h-screen p-4 py-8 transition-colors duration-300 ${
-        darkMode
-          ? "bg-gradient-to-br from-slate-900 to-slate-800"
-          : "bg-gradient-to-br from-blue-50 to-indigo-50"
+      className={`min-h-screen px-4 pt-24 pb-8 md:pt-28 transition-colors duration-300 ${
+        "bg-background"
       }`}
     >
       <div className="max-w-2xl mx-auto">
@@ -80,7 +83,7 @@ export default function Results({
           <>
             <Card
               className={`mb-6 border-2 ${
-                darkMode ? "bg-slate-800 border-slate-600" : "border-blue-200"
+                "border-blue-200 dark:bg-slate-800 dark:border-slate-600"
               }`}
             >
               <CardHeader
@@ -89,85 +92,79 @@ export default function Results({
               >
                 <CardTitle
                   className={`text-4xl ${
-                    darkMode ? "text-white" : "text-gray-900"
+                    "text-foreground"
                   }`}
                 >
-                  Exam Results
+                  {t("results.title")}
                 </CardTitle>
               </CardHeader>
               <CardContent className="pt-8 pb-8">
                 <div className="grid grid-cols-3 gap-4 mb-8">
                   <div
                     className={`text-center p-4 rounded-lg border ${
-                      darkMode
-                        ? "bg-green-900 border-green-700 text-green-100"
-                        : "bg-green-50 border-green-200"
+                      "bg-green-50 border-green-200 dark:bg-green-900 dark:border-green-700 dark:text-green-100"
                     }`}
                   >
                     <div
                       className={`text-3xl font-bold ${
-                        darkMode ? "text-green-300" : "text-green-600"
+                        "text-green-600 dark:text-green-300"
                       }`}
                     >
                       {correct}
                     </div>
                     <div
                       className={`text-sm mt-1 ${
-                        darkMode ? "text-green-200" : "text-green-800"
+                        "text-green-800 dark:text-green-200"
                       }`}
                     >
-                      Correct
+                      {t("results.correct")}
                     </div>
                   </div>
                   <div
                     className={`text-center p-4 rounded-lg border ${
-                      darkMode
-                        ? "bg-red-900 border-red-700 text-red-100"
-                        : "bg-red-50 border-red-200"
+                      "bg-red-50 border-red-200 dark:bg-red-900 dark:border-red-700 dark:text-red-100"
                     }`}
                   >
                     <div
                       className={`text-3xl font-bold ${
-                        darkMode ? "text-red-300" : "text-red-600"
+                        "text-red-600 dark:text-red-300"
                       }`}
                     >
                       {incorrect}
                     </div>
                     <div
                       className={`text-sm mt-1 ${
-                        darkMode ? "text-red-200" : "text-red-800"
+                        "text-red-800 dark:text-red-200"
                       }`}
                     >
-                      Incorrect
+                      {t("results.incorrect")}
                     </div>
                   </div>
                   <div
                     className={`text-center p-4 rounded-lg border ${
-                      darkMode
-                        ? "bg-blue-900 border-blue-700 text-blue-100"
-                        : "bg-blue-50 border-blue-200"
+                      "bg-blue-50 border-blue-200 dark:bg-blue-900 dark:border-blue-700 dark:text-blue-100"
                     }`}
                   >
                     <div
                       className={`text-3xl font-bold ${
-                        darkMode ? "text-blue-300" : "text-blue-600"
+                        "text-blue-600 dark:text-blue-300"
                       }`}
                     >
                       {percentage}%
                     </div>
                     <div
                       className={`text-sm mt-1 ${
-                        darkMode ? "text-blue-200" : "text-blue-800"
+                        "text-blue-800 dark:text-blue-200"
                       }`}
                     >
-                      Score
+                      {t("results.score")}
                     </div>
                   </div>
                 </div>
 
                 <div
                   className={`w-full rounded-full h-4 mb-4 ${
-                    darkMode ? "bg-slate-700" : "bg-gray-200"
+                    "bg-gray-200 dark:bg-slate-700"
                   }`}
                 >
                   <div
@@ -184,11 +181,10 @@ export default function Results({
 
                 <p
                   className={`text-center font-semibold mb-6 ${
-                    darkMode ? "text-slate-100" : "text-gray-700"
+                    "text-gray-700 dark:text-slate-100"
                   }`}
                 >
-                  You answered {correct} out of {state.questions.length}{" "}
-                  questions correctly
+                  {t("results.summary", { correct, total: state.questions.length })}
                 </p>
 
                 <div className="space-y-3">
@@ -200,32 +196,30 @@ export default function Results({
                     }}
                     className="w-full bg-blue-600 hover:bg-blue-700 text-white"
                   >
-                    Review Answers
+                    {t("results.reviewAnswers")}
                   </Button>
                   <Button
                     onClick={handleExport}
                     className="w-full bg-purple-600 hover:bg-purple-700 text-white"
                   >
-                    Export Results (JSON)
+                    {t("results.export")}
                   </Button>
                   {onOpenMobileSidebar && (
                     <Button
                       variant="outline"
                       onClick={onOpenMobileSidebar}
                       className={`w-full ${
-                        darkMode
-                          ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                          : "bg-transparent"
+                        ""
                       }`}
                     >
-                      Change Subject
+                      {t("results.changeSubject")}
                     </Button>
                   )}
                   <Button
                     onClick={onRestart}
                     className="w-full bg-green-600 hover:bg-green-700 text-white"
                   >
-                    Return to Home
+                    {t("results.backToDashboard")}
                   </Button>
                 </div>
               </CardContent>
@@ -236,10 +230,10 @@ export default function Results({
             <div className="flex justify-between items-center mb-6 flex-wrap gap-2">
               <h1
                 className={`text-2xl font-bold ${
-                  darkMode ? "text-white" : "text-gray-900"
+                  "text-foreground"
                 }`}
               >
-                Review Answers
+                {t("results.reviewAnswers")}
               </h1>
               <div className="flex gap-2">
                 {onOpenMobileSidebar && (
@@ -248,11 +242,11 @@ export default function Results({
                     onClick={onOpenMobileSidebar}
                     className="md:hidden bg-transparent"
                   >
-                    Menu
+                    {t("results.menu")}
                   </Button>
                 )}
                 <Button variant="outline" onClick={() => setReviewing(false)}>
-                  Back
+                  {t("common.back")}
                 </Button>
               </div>
             </div>
@@ -267,12 +261,10 @@ export default function Results({
                 className={
                   filter === "all"
                     ? "bg-blue-600"
-                    : darkMode
-                    ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                    : "bg-transparent"
+                    : ""
                 }
               >
-                All ({state.questions.length})
+                {t("results.filterAll", { count: state.questions.length })}
               </Button>
               <Button
                 variant={filter === "correct" ? "default" : "outline"}
@@ -283,12 +275,10 @@ export default function Results({
                 className={
                   filter === "correct"
                     ? "bg-green-600"
-                    : darkMode
-                    ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                    : "bg-transparent"
+                    : ""
                 }
               >
-                Correct ({correct})
+                {t("results.filterCorrect", { count: correct })}
               </Button>
               <Button
                 variant={filter === "incorrect" ? "default" : "outline"}
@@ -299,35 +289,51 @@ export default function Results({
                 className={
                   filter === "incorrect"
                     ? "bg-red-600"
-                    : darkMode
-                    ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                    : "bg-transparent"
+                    : ""
                 }
               >
-                Incorrect ({incorrect})
+                {t("results.filterIncorrect", { count: incorrect })}
               </Button>
             </div>
 
+            {filteredQuestions.length === 0 || !current ? (
+              <Card
+                className={
+                  "mb-6"
+                }
+              >
+                <CardContent
+                  className={`py-10 text-center ${
+                    "text-gray-600 dark:text-slate-300"
+                  }`}
+                >
+                  {t("results.noMatch")}
+                </CardContent>
+              </Card>
+            ) : (
             <Card
               className={
-                darkMode ? "bg-slate-800 border-slate-700 mb-6" : "mb-6"
+                "mb-6"
               }
             >
               <CardContent className="pt-6 space-y-4">
                 <div className="flex justify-between items-center">
                   <h2
                     className={`text-lg font-semibold ${
-                      darkMode ? "text-slate-100" : "text-gray-900"
+                      "text-foreground"
                     }`}
                   >
-                    {current.q}
+                    <SafeHtml html={current.q} />
                   </h2>
                   <span
                     className={`text-sm font-semibold ${
-                      darkMode ? "text-slate-400" : "text-gray-600"
+                      "text-muted-foreground"
                     }`}
                   >
-                    Q{reviewIndex + 1}/{filteredQuestions.length}
+                    {t("exam.counter", {
+                      current: reviewIndex + 1,
+                      total: filteredQuestions.length,
+                    })}
                   </span>
                 </div>
 
@@ -336,17 +342,11 @@ export default function Results({
                     const isCorrectOption = index === current.answer;
                     const isUserAnswer = index === userAnswer;
 
-                    let bgColor = darkMode
-                      ? "bg-slate-700 border-slate-600"
-                      : "bg-white border-gray-300";
+                    let bgColor = "bg-white border-gray-300 dark:bg-slate-700 dark:border-slate-600";
                     if (isCorrectOption) {
-                      bgColor = darkMode
-                        ? "bg-green-900 border-green-700"
-                        : "bg-green-50 border-green-500";
+                      bgColor = "bg-green-50 border-green-500 dark:bg-green-900 dark:border-green-700";
                     } else if (isUserAnswer && !isCorrect) {
-                      bgColor = darkMode
-                        ? "bg-red-900 border-red-700"
-                        : "bg-red-50 border-red-500";
+                      bgColor = "bg-red-50 border-red-500 dark:bg-red-900 dark:border-red-700";
                     }
 
                     return (
@@ -357,31 +357,27 @@ export default function Results({
                         <div className="flex items-center justify-between">
                           <span
                             className={
-                              darkMode ? "text-slate-100" : "text-gray-900"
+                              "text-foreground"
                             }
                           >
-                            {option}
+                            <SafeHtml html={option} />
                           </span>
                           {isCorrectOption && (
                             <span
                               className={
-                                darkMode
-                                  ? "text-green-300 font-semibold"
-                                  : "text-green-600 font-semibold"
+                                "text-green-600 font-semibold dark:text-green-300 dark:font-semibold"
                               }
                             >
-                              Correct
+                              {t("results.correct")}
                             </span>
                           )}
                           {isUserAnswer && !isCorrect && (
                             <span
                               className={
-                                darkMode
-                                  ? "text-red-300 font-semibold"
-                                  : "text-red-600 font-semibold"
+                                "text-red-600 font-semibold dark:text-red-300 dark:font-semibold"
                               }
                             >
-                              Your answer
+                              {t("results.yourAnswerTag")}
                             </span>
                           )}
                         </div>
@@ -393,17 +389,15 @@ export default function Results({
                 {current.explanation && (
                   <div
                     className={`p-4 rounded ${
-                      darkMode
-                        ? "bg-blue-900 border border-blue-700 text-blue-100"
-                        : "bg-blue-50 border border-blue-200"
+                      "bg-blue-50 border border-blue-200 dark:bg-blue-900 dark:border dark:border-blue-700 dark:text-blue-100"
                     }`}
                   >
                     <p
                       className={`text-sm ${
-                        darkMode ? "text-blue-100" : "text-blue-900"
+                        "text-blue-900 dark:text-blue-100"
                       }`}
                     >
-                      <strong>Explanation:</strong> {current.explanation}
+                      <strong>{t("results.explanationLabel")}</strong> {current.explanation}
                     </p>
                   </div>
                 )}
@@ -411,25 +405,28 @@ export default function Results({
                 {userAnswer !== undefined && !isCorrect && (
                   <div
                     className={`p-4 rounded ${
-                      darkMode
-                        ? "bg-yellow-900 border border-yellow-700 text-yellow-100"
-                        : "bg-yellow-50 border border-yellow-200"
+                      "bg-yellow-50 border border-yellow-200 dark:bg-yellow-900 dark:border dark:border-yellow-700 dark:text-yellow-100"
                     }`}
                   >
                     <p
                       className={`text-sm ${
-                        darkMode ? "text-yellow-100" : "text-yellow-900"
+                        "text-yellow-900 dark:text-yellow-100"
                       }`}
                     >
-                      <strong>Your answer:</strong> {current.opts[userAnswer]}
+                      <strong>{t("results.yourAnswerLabel")}</strong>{" "}
+                      {userAnswer !== undefined ? (
+                        <SafeHtml html={current.opts[userAnswer]} />
+                      ) : (
+                        t("results.notAnswered")
+                      )}
                     </p>
                     <p
                       className={`text-sm mt-1 ${
-                        darkMode ? "text-yellow-100" : "text-yellow-900"
+                        "text-yellow-900 dark:text-yellow-100"
                       }`}
                     >
-                      <strong>Correct answer:</strong>{" "}
-                      {current.opts[current.answer]}
+                      <strong>{t("results.correctAnswerLabel")}</strong>{" "}
+                      <SafeHtml html={current.opts[current.answer]} />
                     </p>
                   </div>
                 )}
@@ -441,7 +438,7 @@ export default function Results({
                     disabled={reviewIndex === 0}
                     className="flex-1"
                   >
-                    Previous
+                    {t("common.previous")}
                   </Button>
                   <Button
                     onClick={() =>
@@ -452,17 +449,18 @@ export default function Results({
                     disabled={reviewIndex === filteredQuestions.length - 1}
                     className="flex-1 bg-blue-600 hover:bg-blue-700"
                   >
-                    Next
+                    {t("common.next")}
                   </Button>
                 </div>
               </CardContent>
             </Card>
+            )}
 
             <Button
               onClick={() => setReviewing(false)}
               className="w-full bg-green-600 hover:bg-green-700"
             >
-              Back to Results
+              {t("results.backToResults")}
             </Button>
           </>
         )}

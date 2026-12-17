@@ -1,39 +1,45 @@
 import * as z from 'zod'
 
+// Messages are dictionary keys (messages/en/auth.ts); forms show them with t().
+
 export const loginSchema = z.object({
   email: z.string()
     .trim()
-    .min(5, "Email is too short.")
-    .max(254, "Email is too long.")
-    .email("Please enter a valid email address.")
-    .endsWith("@gmail.com", "Only @gmail.com email addresses are allowed."),
+    .toLowerCase()
+    .min(1, "auth.v.emailRequired")
+    .min(5, "auth.v.emailShort")
+    .max(254, "auth.v.emailLong")
+    .email("auth.v.emailInvalid")
+    .endsWith("@gmail.com", "auth.v.emailGmail"),
   password: z.string()
-    .min(1, "Password is required.")
-    .max(128, "Password is too long."),
+    .min(1, "auth.v.passwordRequired")
+    .max(128, "auth.v.passwordLong"),
 })
 
 export const registerSchema = z.object({
   username: z.string()
-    .min(3, "Username must be at least 3 characters.")
-    .max(30, "Username cannot exceed 30 characters.")
-    .regex(/^[a-zA-Z0-9_ -]+$/, "Username can only contain letters, numbers, spaces, underscores, and hyphens."),
+    .min(3, "auth.v.usernameShort")
+    .max(30, "auth.v.usernameLong")
+    .regex(/^[a-zA-Z0-9_ -]+$/, "auth.v.usernameChars"),
   email: z.string()
     .trim()
-    .min(5, "Email is too short.")
-    .max(254, "Email is too long.")
-    .email("Please enter a valid email address.")
-    .endsWith("@gmail.com", "Only @gmail.com email addresses are allowed."),
+    .toLowerCase()
+    .min(1, "auth.v.emailRequired")
+    .min(5, "auth.v.emailShort")
+    .max(254, "auth.v.emailLong")
+    .email("auth.v.emailInvalid")
+    .endsWith("@gmail.com", "auth.v.emailGmail"),
   password: z.string()
-    .min(8, "Password must be at least 8 characters.")
-    .max(128, "Password is too long.")
-    .regex(/(?=.*[a-z])/, "Password must contain at least one lowercase letter.")
-    .regex(/(?=.*[A-Z])/, "Password must contain at least one uppercase letter.")
-    .regex(/(?=.*\d)/, "Password must contain at least one number.")
-    .regex(/(?=.*[@$!%*?&])/, "Password must contain at least one special character.")
-    .refine((s) => !s.startsWith(' ') && !s.endsWith(' '), "Password cannot start or end with spaces."),
-  confirmPassword: z.string()
+    .min(8, "auth.v.passwordMin")
+    .max(128, "auth.v.passwordLong")
+    .regex(/(?=.*[a-z])/, "auth.v.passwordLower")
+    .regex(/(?=.*[A-Z])/, "auth.v.passwordUpper")
+    .regex(/(?=.*\d)/, "auth.v.passwordNumber")
+    .regex(/(?=.*[@$!%*?&])/, "auth.v.passwordSpecial")
+    .refine((s) => !s.startsWith(' ') && !s.endsWith(' '), "auth.v.passwordSpaces"),
+  confirmPassword: z.string().min(1, "auth.v.confirmRequired")
 }).refine((data) => data.password === data.confirmPassword, {
-  message: "Passwords do not match",
+  message: "auth.v.passwordsMismatch",
   path: ["confirmPassword"], // path of error
 })
 

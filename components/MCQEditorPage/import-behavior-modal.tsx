@@ -1,23 +1,84 @@
 "use client";
-import { useState, useEffect } from "react";
+import type React from "react";
+import { useState, useEffect, useId } from "react";
+import { FilePlus2, ListPlus, Replace } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { MCQ } from "@/lib/types";
+import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+
+type ImportBehavior = "override" | "add" | "new";
 
 interface ImportBehaviorModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  newMcqs: any[]; // Using any[] since it's shared between MCQ and ReadingPassage
+  /** The items being imported. Shared by the MCQ, Reading and Listening editors; only the count is used. */
+  newMcqs: readonly unknown[];
   existingMcqCount: number;
-  onConfirm: (behavior: "override" | "add" | "new", newSetName?: string) => Promise<void> | void;
+  onConfirm: (behavior: ImportBehavior, newSetName?: string) => Promise<void> | void;
   darkMode: boolean;
+  /** What the items are called in the text, e.g. { one: "passage", other: "passages" }. */
+  itemLabel?: { one: string; other: string };
+  /**
+   * Formats "3 passages" for the text. Takes priority over `itemLabel`; pass e.g.
+   * `(n) => t("…Count", { count: n })` so the count is translated. Defaults to MCQ questions.
+   */
+  formatCount?: (n: number) => string;
+}
+
+/** One of the three import choices: a large button with a title and a short explanation. */
+function ChoiceButton({
+  icon: Icon,
+  title,
+  description,
+  onClick,
+  disabled,
+  tone = "default",
+}: {
+  icon: React.ElementType;
+  title: string;
+  description: string;
+  onClick: () => void;
+  disabled?: boolean;
+  tone?: "default" | "destructive";
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        "flex w-full min-h-11 items-start gap-3 rounded-lg border bg-background p-3 text-left transition-colors duration-150 outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50",
+        tone === "destructive" && "hover:border-destructive/40 hover:bg-destructive/5 dark:hover:bg-destructive/10"
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "flex size-9 shrink-0 items-center justify-center rounded-lg",
+          tone === "destructive"
+            ? "bg-destructive/10 text-destructive dark:text-red-400"
+            : "bg-primary/10 text-primary dark:text-blue-400"
+        )}
+      >
+        <Icon className="size-4" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold text-foreground">{title}</span>
+        <span className="mt-0.5 block text-sm text-pretty text-muted-foreground">{description}</span>
+      </span>
+    </button>
+  );
 }
 
 export function ImportBehaviorModal({
@@ -26,11 +87,21 @@ export function ImportBehaviorModal({
   newMcqs,
   existingMcqCount,
   onConfirm,
-  darkMode,
+  itemLabel,
+  formatCount,
 }: ImportBehaviorModalProps) {
+  const t = useT();
   const [newSetName, setNewSetName] = useState("");
   const [showNewInput, setShowNewInput] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const nameId = useId();
+
+  const count = (n: number) =>
+    formatCount
+      ? formatCount(n)
+      : itemLabel
+        ? `${n} ${n === 1 ? itemLabel.one : itemLabel.other}`
+        : t("mcqEditor.questionCount", { count: n });
 
   // Reset state when modal opens
   useEffect(() => {
@@ -41,96 +112,106 @@ export function ImportBehaviorModal({
     }
   }, [open]);
 
+  // Closes the dialog only when the import succeeded. On failure the caller has
+  // already shown an error, and the dialog stays open so the user can retry.
+  const runConfirm = async (behavior: ImportBehavior, name?: string) => {
+    setIsSubmitting(true);
+    try {
+      await onConfirm(behavior, name);
+      onOpenChange(false);
+    } catch {
+      // Error already reported by onConfirm.
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting || !newSetName.trim()) return;
+    runConfirm("new", newSetName);
+  };
+
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent
-        className={darkMode ? "bg-slate-800 border-slate-700" : ""}
-      >
-        <AlertDialogTitle>Import Behavior</AlertDialogTitle>
-        <AlertDialogDescription>
-          You are importing {newMcqs.length} MCQ(s). You currently have{" "}
-          {existingMcqCount} MCQ(s).
-        </AlertDialogDescription>
-        <div className="space-y-3 my-4">
-          <Button
-            onClick={async () => {
-              setIsSubmitting(true);
-              await onConfirm("override");
-              setIsSubmitting(false);
-              onOpenChange(false);
-            }}
+      <AlertDialogContent className="max-h-[90vh] overflow-y-auto overscroll-contain supports-[height:100dvh]:max-h-[90dvh]">
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("editorShared.importTitle", { items: count(newMcqs.length) })}</AlertDialogTitle>
+          <AlertDialogDescription>
+            {t("editorShared.importBody", { items: count(existingMcqCount) })}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+
+        <div className="space-y-2">
+          <ChoiceButton
+            icon={Replace}
+            tone="destructive"
+            title={t("editorShared.replaceTitle")}
+            description={t("editorShared.replaceBody", { items: count(existingMcqCount) })}
+            onClick={() => runConfirm("override")}
             disabled={isSubmitting}
-            className="w-full bg-red-600 hover:bg-red-700 text-white"
-          >
-            {isSubmitting ? "Importing..." : `Override Existing (${existingMcqCount} will be replaced)`}
-          </Button>
-          <Button
-            onClick={async () => {
-              setIsSubmitting(true);
-              await onConfirm("add");
-              setIsSubmitting(false);
-              onOpenChange(false);
-            }}
+          />
+          <ChoiceButton
+            icon={ListPlus}
+            title={t("editorShared.appendTitle")}
+            description={t("editorShared.appendBody", { items: count(existingMcqCount + newMcqs.length) })}
+            onClick={() => runConfirm("add")}
             disabled={isSubmitting}
-            variant="outline"
-            className={`w-full ${
-              darkMode ? "bg-slate-700 border-slate-600 hover:bg-slate-600" : ""
-            }`}
-          >
-            {isSubmitting ? "Importing..." : `Add to Existing (${existingMcqCount + newMcqs.length} total)`}
-          </Button>
-          
+          />
+
           {!showNewInput ? (
-            <Button
+            <ChoiceButton
+              icon={FilePlus2}
+              title={t("editorShared.newFileTitle")}
+              description={t("editorShared.newFileBody")}
               onClick={() => setShowNewInput(true)}
-              variant="outline"
-              className={`w-full ${
-                darkMode ? "bg-slate-700 border-slate-600 text-blue-400 hover:bg-slate-600" : "text-blue-600"
-              }`}
-            >
-              Create as New File
-            </Button>
+              disabled={isSubmitting}
+            />
           ) : (
-            <div className={`p-4 rounded-lg border ${darkMode ? "bg-slate-900/50 border-slate-700" : "bg-gray-50 border-gray-200"}`}>
-              <p className="text-sm font-medium mb-2">File Name</p>
-              <Input
-                placeholder="e.g. New Set"
-                value={newSetName}
-                onChange={(e) => setNewSetName(e.target.value)}
-                className={`mb-3 ${darkMode ? "bg-slate-800 border-slate-600 text-white" : "bg-white"}`}
-                autoFocus
-              />
-              <div className="flex gap-2">
-                <Button 
+            <form
+              onSubmit={handleCreate}
+              className="space-y-3 rounded-lg border bg-muted/50 p-3 animate-in fade-in duration-200 motion-reduce:animate-none"
+            >
+              <div className="space-y-2">
+                <Label htmlFor={nameId}>{t("editorShared.newFileName")}</Label>
+                <Input
+                  id={nameId}
+                  placeholder={t("editorShared.newFilePlaceholder")}
+                  value={newSetName}
+                  onChange={(e) => setNewSetName(e.target.value)}
+                  className="h-11 bg-background text-base md:h-9 md:text-sm"
+                  autoFocus
+                />
+              </div>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                <Button
+                  type="button"
                   onClick={() => setShowNewInput(false)}
-                  variant="ghost" 
-                  className="flex-1"
+                  variant="ghost"
+                  disabled={isSubmitting}
+                  className="h-11 flex-1 md:h-9"
                 >
-                  Cancel
+                  {t("common.back")}
                 </Button>
-                <Button 
-                  onClick={async () => {
-                    setIsSubmitting(true);
-                    await onConfirm("new", newSetName);
-                    setIsSubmitting(false);
-                    onOpenChange(false);
-                  }}
-                  disabled={isSubmitting || !newSetName.trim()}
-                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white"
+                <Button
+                  type="submit"
+                  disabled={!newSetName.trim()}
+                  pending={isSubmitting}
+                  pendingText={t("editorShared.importing")}
+                  className="h-11 flex-1 md:h-9"
                 >
-                  {isSubmitting ? "Creating..." : "Create & Import"}
+                  {t("editorShared.createAndImport")}
                 </Button>
               </div>
-            </div>
+            </form>
           )}
         </div>
-        <div className="flex justify-end gap-2">
-          <AlertDialogCancel
-            className={darkMode ? "bg-slate-700 border-slate-600" : ""}
-          >
-            Cancel
+
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={isSubmitting} className="h-11 md:h-9">
+            {t("common.cancel")}
           </AlertDialogCancel>
-        </div>
+        </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
   );

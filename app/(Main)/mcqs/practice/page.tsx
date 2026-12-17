@@ -5,8 +5,11 @@ import PracticeTest from "@/components/pages/practice-test";
 import SubjectSidebar from "@/components/subject-sidebar";
 import { useRouter } from "next/navigation";
 import { useDarkMode } from "@/lib/dark-mode-context";
+import { useRememberOfflineSet } from "@/lib/offline/use-remember-set";
 
 export default function PracticePage() {
+  // Keep a copy of the open set for offline practice.
+  useRememberOfflineSet("mcq");
   const router = useRouter();
   const { darkMode } = useDarkMode();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);

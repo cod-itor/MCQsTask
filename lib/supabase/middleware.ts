@@ -1,5 +1,11 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { LOCALES, LOCALE_COOKIE, STATIC_LOCALIZED_PATHS, toLocale } from '@/lib/i18n/config'
+
+/** "/login" (or "/login/…") when the path is a page prerendered once per language. */
+function staticLocalizedPath(pathname: string) {
+  return STATIC_LOCALIZED_PATHS.find((p) => pathname === p || pathname.startsWith(`${p}/`))
+}
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -31,11 +37,28 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
-  // Protect all routes except login, signup, home, and the root
-  const isPublicPage = request.nextUrl.pathname === '/' || 
-                       request.nextUrl.pathname === '/home' || 
-                       request.nextUrl.pathname.startsWith('/login') ||
-                       request.nextUrl.pathname.startsWith('/register');
+  // Protect all routes except the public ones: landing, about, sign-in/up and
+  // the email confirmation flow.
+  const { pathname } = request.nextUrl
+
+  // The per-language copies (/en/login, /km/login…) are internal: send visitors to
+  // the real URL.
+  const prefixed = pathname.match(/^\/([a-z]{2})(\/.*)$/)
+  if (prefixed && (LOCALES as readonly string[]).includes(prefixed[1]) && staticLocalizedPath(prefixed[2])) {
+    const url = request.nextUrl.clone()
+    url.pathname = prefixed[2]
+    return NextResponse.redirect(url)
+  }
+
+  const isPublicPage = pathname === '/' ||
+                       pathname === '/home' ||
+                       pathname === '/about' ||
+                       pathname.startsWith('/login') ||
+                       pathname.startsWith('/register') ||
+                       pathname.startsWith('/verify-email') ||
+                       pathname === '/offline' ||
+                       pathname.startsWith('/s/') ||
+                       pathname.startsWith('/auth/');
 
   if (!user && !isPublicPage) {
     const url = request.nextUrl.clone()
@@ -43,11 +66,28 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  // If user is logged in and tries to access login page, redirect to dashboard
-  if (user && request.nextUrl.pathname.startsWith('/login')) {
+  // Signed-in users don't need the sign-in, sign-up or "check your email" screens.
+  // (/auth/confirm stays reachable: it may sign the user in from an email link.)
+  const isSignedOutOnlyPage =
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/register') ||
+    pathname.startsWith('/verify-email')
+  if (user && isSignedOutOnlyPage) {
     const url = request.nextUrl.clone()
-    url.pathname = '/'
+    url.pathname = '/home'
+    url.search = ''
     return NextResponse.redirect(url)
+  }
+
+  // Static sign-in pages: serve the copy in the visitor's language. The URL stays the
+  // same; only the page that answers it changes.
+  if (staticLocalizedPath(pathname)) {
+    const locale = toLocale(request.cookies.get(LOCALE_COOKIE)?.value)
+    const url = request.nextUrl.clone()
+    url.pathname = `/${locale}${pathname}`
+    const rewrite = NextResponse.rewrite(url, { request })
+    supabaseResponse.cookies.getAll().forEach((cookie) => rewrite.cookies.set(cookie))
+    return rewrite
   }
 
   return supabaseResponse

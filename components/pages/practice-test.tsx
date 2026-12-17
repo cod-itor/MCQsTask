@@ -1,11 +1,19 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import Link from "next/link";
+import { toast } from "sonner";
 import { useSubjects } from "@/lib/subject-context";
+import { SafeHtml } from "@/components/safe-html";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import EditMcqsWarningModal from "@/components/edit-mcqs-warning-modal";
 import { QuestionEditor } from "@/components/MCQEditorPage/question-editor";
+import type { MCQ } from "@/lib/types";
+import { shuffleArray } from "@/lib/shuffle";
+import { Check, X } from "lucide-react";
+import { useAttemptSaver } from "@/lib/progress/use-attempt-saver";
+import { useT } from "@/lib/i18n/client";
+import { OfflineError } from "@/lib/offline/require-online";
 
 interface PracticeTestProps {
   onBack: () => void;
@@ -23,44 +31,112 @@ interface ShuffledQuestion {
   originalAnswer: number;
 }
 
-interface MCQ {
-  id: string;
-  q: string;
-  opts: string[];
-  answer: number;
-  explanation?: string;
-}
-
 const EMPTY_MCQS: MCQ[] = [];
+
+/** Builds the question shown in practice, optionally with its options mixed. */
+const toDisplayQuestion = (q: MCQ, mixOptions: boolean): ShuffledQuestion => {
+  if (mixOptions) {
+    // Create array of [option, originalIndex] pairs
+    const shuffledOptions = shuffleArray(q.opts.map((opt, idx) => ({ opt, idx })));
+    return {
+      id: q.id,
+      q: q.q,
+      opts: shuffledOptions.map((item) => item.opt),
+      // Find new position of correct answer
+      answer: shuffledOptions.findIndex((item) => item.idx === q.answer),
+      explanation: q.explanation,
+      originalOpts: q.opts,
+      originalAnswer: q.answer,
+    };
+  }
+  return {
+    id: q.id,
+    q: q.q,
+    opts: q.opts,
+    answer: q.answer,
+    explanation: q.explanation,
+    originalOpts: q.opts,
+    originalAnswer: q.answer,
+  };
+};
+
+/** True when the shown question still matches the saved one. */
+const hasSameContent = (src: MCQ, shown: ShuffledQuestion) =>
+  src.q === shown.q &&
+  src.answer === shown.originalAnswer &&
+  (src.explanation || "") === (shown.explanation || "") &&
+  JSON.stringify(src.opts) === JSON.stringify(shown.originalOpts);
 
 export default function PracticeTest({
   onBack,
   darkMode,
   onOpenMobileSidebar,
 }: PracticeTestProps) {
-  const { activeSubjectId, activeMcqSetId, getMcqSet, subjects, updateMcqSet } =
+  const t = useT();
+  const { activeSubjectId, activeMcqSetId, getMcqSet, subjects, updateMcqSet, isSelectionReady } =
     useSubjects();
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
   const currentSet = getMcqSet(activeSubjectId, activeMcqSetId);
   const mcqs = currentSet ? currentSet.mcqs : EMPTY_MCQS;
+  const setId = currentSet?.id ?? null;
 
   const [displayQuestions, setDisplayQuestions] = useState<ShuffledQuestion[]>(
-    []
+    () => mcqs.map((q) => toDisplayQuestion(q, false))
   );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
-  const [showAnswer, setShowAnswer] = useState(false);
+  // `answers` holds the option picked for each question (it can change until checked).
+  // `checked` records the answer at the moment "Show answer" is pressed: it is locked,
+  // and it is what the counters, the colours and "Retry incorrect" use.
+  const [checked, setChecked] = useState<Record<number, number>>({});
   const [shuffle, setShuffle] = useState(false);
   const [mixOptions, setMixOptions] = useState(false);
   const [retryMode, setRetryMode] = useState(false);
 
-  const [showEditWarning, setShowEditWarning] = useState(false);
   const [editingQuestionIndex, setEditingQuestionIndex] = useState<
     number | null
   >(null);
+  // Bumped to rebuild the question list on demand (e.g. when leaving retry mode).
+  const [rebuildCount, setRebuildCount] = useState(0);
 
-  // Use ref to track if we should skip the next update
-  const skipNextUpdate = useRef(false);
+  const mcqsRef = useRef(mcqs);
+  mcqsRef.current = mcqs;
+
+  // ---- Progress: one attempt per practice run ----
+  // A run ends when every shown question is checked, or when it's left part-way
+  // (new file, Shuffle/Mix, retry, leaving the page) with at least one answer checked.
+  const saveAttempt = useAttemptSaver();
+  const runRef = useRef({ startedAt: Date.now(), saved: false });
+  const latestRunRef = useRef({ displayQuestions, checked, setId });
+  latestRunRef.current = { displayQuestions, checked, setId };
+  const finishRun = useRef(() => {});
+  finishRun.current = () => {
+    const run = runRef.current;
+    const latest = latestRunRef.current;
+    if (run.saved || !latest.setId) return;
+    const results = Object.entries(latest.checked)
+      .map(([idx, picked]) => {
+        const q = latest.displayQuestions[Number(idx)];
+        return q ? { questionId: q.id, correct: picked === q.answer } : null;
+      })
+      .filter((r): r is { questionId: string; correct: boolean } => r !== null && typeof r.questionId === "string" && r.questionId !== "");
+    if (results.length === 0) return;
+    run.saved = true;
+    saveAttempt({
+      practiceSetId: latest.setId,
+      mode: "practice",
+      score: results.filter((r) => r.correct).length,
+      total: results.length,
+      durationMs: Math.max(0, Date.now() - run.startedAt),
+      results,
+    });
+  };
+  const startRun = () => {
+    finishRun.current();
+    runRef.current = { startedAt: Date.now(), saved: false };
+  };
+  // Leaving the page part-way still counts.
+  useEffect(() => () => finishRun.current(), []);
 
   // Hide navbar on mobile only when component mounts
   useEffect(() => {
@@ -89,70 +165,45 @@ export default function PracticeTest({
     };
   }, []);
 
-  // Shuffle array helper
-  const shuffleArray = <T,>(arr: T[]): T[] => {
-    const newArr = [...arr];
-    for (let i = newArr.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [newArr[i], newArr[j]] = [newArr[j], newArr[i]];
-    }
-    return newArr;
-  };
-
-  // Initialize or update questions based on shuffle/mix settings
+  // Build the question list (and reset progress) on first load, when the file
+  // changes, when Shuffle/Mix is toggled, or when leaving retry mode.
   useEffect(() => {
-    // Check if we should skip this update
-    if (skipNextUpdate.current) {
-      skipNextUpdate.current = false;
-      return;
-    }
-
-    let questions = [...mcqs];
+    startRun();
+    let questions = [...mcqsRef.current];
 
     // Shuffle questions if enabled
     if (shuffle) {
       questions = shuffleArray(questions);
     }
 
-    // Mix options if enabled
-    const processedQuestions = questions.map((q) => {
-      if (mixOptions) {
-        // Create array of [option, originalIndex] pairs
-        const optionsWithIndex = q.opts.map((opt, idx) => ({ opt, idx }));
-        const shuffledOptions = shuffleArray(optionsWithIndex);
-
-        // Find new position of correct answer
-        const newAnswerIndex = shuffledOptions.findIndex(
-          (item) => item.idx === q.answer
-        );
-
-        return {
-          id: q.id,
-          q: q.q,
-          opts: shuffledOptions.map((item) => item.opt),
-          answer: newAnswerIndex,
-          explanation: q.explanation,
-          originalOpts: q.opts,
-          originalAnswer: q.answer,
-        };
-      }
-
-      return {
-        id: q.id,
-        q: q.q,
-        opts: q.opts,
-        answer: q.answer,
-        explanation: q.explanation,
-        originalOpts: q.opts,
-        originalAnswer: q.answer,
-      };
-    });
-
-    setDisplayQuestions(processedQuestions);
+    setDisplayQuestions(questions.map((q) => toDisplayQuestion(q, mixOptions)));
     setCurrentIndex(0);
     setAnswers({});
-    setShowAnswer(false);
-  }, [shuffle, mixOptions, mcqs]);
+    setChecked({});
+  }, [shuffle, mixOptions, setId, rebuildCount]);
+
+  // When only the text of questions changes (e.g. after editing one here, or when
+  // fresh data arrives from the server), update them in place and keep progress.
+  useEffect(() => {
+    setDisplayQuestions((prev) => {
+      const byId = new Map(mcqs.map((m) => [m.id, m]));
+      let changed = false;
+      const next = prev.map((shown) => {
+        const src = byId.get(shown.id);
+        if (!src || hasSameContent(src, shown)) return shown;
+        changed = true;
+        return toDisplayQuestion(src, mixOptions);
+      });
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mcqs]);
+
+  // Every question checked: the run is finished.
+  useEffect(() => {
+    const count = Object.keys(checked).length;
+    if (count > 0 && count >= displayQuestions.length) finishRun.current();
+  }, [checked, displayQuestions.length]);
 
   const handleToggleShuffle = () => {
     setShuffle(!shuffle);
@@ -164,84 +215,68 @@ export default function PracticeTest({
 
   const handleRetryIncorrect = () => {
     const incorrectQuestions = displayQuestions.filter((q, idx) => {
-      const selected = answers[idx];
-      return selected !== undefined && selected !== q.answer;
+      const result = checked[idx];
+      return result !== undefined && result !== q.answer;
     });
 
     if (incorrectQuestions.length === 0) {
-      alert("No incorrect questions to retry!");
+      toast.info(t("practice.noIncorrectToRetry"));
       return;
     }
 
+    startRun();
     setRetryMode(true);
     setDisplayQuestions(incorrectQuestions);
     setCurrentIndex(0);
     setAnswers({});
-    setShowAnswer(false);
+    setChecked({});
   };
 
   const handleExitRetry = () => {
     setRetryMode(false);
     setShuffle(false);
     setMixOptions(false);
+    // Rebuild the full list even when Shuffle and Mix were already off.
+    setRebuildCount((count) => count + 1);
   };
 
   const handleEditMcqs = () => {
     setEditingQuestionIndex(currentIndex);
-    setShowEditWarning(false);
   };
 
-  const handleSaveQuestion = (updatedMcq: MCQ) => {
-    if (activeSubjectId) {
-      // Set flag BEFORE updating to prevent useEffect from resetting
-      skipNextUpdate.current = true;
+  // The editor works on the saved question (original option order, all fields),
+  // not on the shuffled copy shown in practice.
+  const editingSource =
+    editingQuestionIndex !== null
+      ? mcqs.find((m) => m.id === displayQuestions[editingQuestionIndex]?.id)
+      : undefined;
 
-      const updated = mcqs.map((q) =>
-        q.id === updatedMcq.id ? updatedMcq : q
-      );
+  const handleSaveQuestion = async (updatedMcq: MCQ) => {
+    if (!activeSubjectId || !activeMcqSetId) return;
 
-      // Update the displayed question in-place
-      setDisplayQuestions((prev) =>
-        prev.map((q) => {
-          if (q.id === updatedMcq.id) {
-            // Preserve the shuffled state if options were mixed
-            if (mixOptions) {
-              const optionsWithIndex = updatedMcq.opts.map((opt, idx) => ({
-                opt,
-                idx,
-              }));
-              const shuffledOptions = shuffleArray(optionsWithIndex);
-              const newAnswerIndex = shuffledOptions.findIndex(
-                (item) => item.idx === updatedMcq.answer
-              );
+    const original = mcqs.find((q) => q.id === updatedMcq.id);
+    // Merge so fields the editor doesn't show (like the study tips) are kept.
+    const merged: MCQ = { ...original, ...updatedMcq };
+    const updated = mcqs.map((q) => (q.id === merged.id ? merged : q));
 
-              return {
-                id: updatedMcq.id,
-                q: updatedMcq.q,
-                opts: shuffledOptions.map((item) => item.opt),
-                answer: newAnswerIndex,
-                explanation: updatedMcq.explanation,
-                originalOpts: updatedMcq.opts,
-                originalAnswer: updatedMcq.answer,
-              };
-            }
-
-            return {
-              id: updatedMcq.id,
-              q: updatedMcq.q,
-              opts: updatedMcq.opts,
-              answer: updatedMcq.answer,
-              explanation: updatedMcq.explanation,
-              originalOpts: updatedMcq.opts,
-              originalAnswer: updatedMcq.answer,
-            };
-          }
-          return q;
-        })
-      );
-
-      updateMcqSet(activeSubjectId, activeMcqSetId!, updated);
+    try {
+      await updateMcqSet(activeSubjectId, activeMcqSetId, updated);
+      // The edited question may have new options: let it be answered again.
+      const shownIndex = displayQuestions.findIndex((q) => q.id === merged.id);
+      if (shownIndex !== -1) {
+        const without = (prev: Record<number, number>) => {
+          const next = { ...prev };
+          delete next[shownIndex];
+          return next;
+        };
+        setAnswers(without);
+        setChecked(without);
+      }
       setEditingQuestionIndex(null);
+      toast.success(t("practice.questionSaved"));
+    } catch (err) {
+      // Keep the editor open so the change isn't lost.
+      toast.error(err instanceof OfflineError ? err.message : t("practice.saveFailed"));
     }
   };
 
@@ -253,64 +288,93 @@ export default function PracticeTest({
   };
 
   const current = displayQuestions[currentIndex];
-  if (!current) return null;
+  if (!current) {
+    // Wait for the saved selection to be restored, and for the list to be built.
+    if (!isSelectionReady || mcqs.length > 0) return null;
+    return (
+      <div
+        className={`min-h-screen flex items-center justify-center p-4 ${
+          "bg-background"
+        }`}
+      >
+        <div className="text-center max-w-sm">
+          <p
+            className={`text-xl font-semibold mb-2 ${
+              "text-gray-800 dark:text-slate-200"
+            }`}
+          >
+            {currentSet ? t("practice.emptySetTitle") : t("practice.noFileTitle")}
+          </p>
+          <p className={`mb-6 ${"text-muted-foreground"}`}>
+            {currentSet
+              ? t("practice.emptySetBody")
+              : t("practice.noFileBody")}
+          </p>
+          <Button asChild variant="outline" className={"dark:bg-slate-800 dark:text-white"}>
+            <Link href="/mcqs">{t("practice.backToDashboard")}</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   const selectedAnswer = answers[currentIndex];
-  const isCorrect = selectedAnswer === current.answer;
+  // Once checked, the question is locked and shows its recorded result.
+  const checkedAnswer = checked[currentIndex];
+  const showAnswer = checkedAnswer !== undefined;
+  const isCorrect = checkedAnswer === current.answer;
 
-  const incorrectCount = Object.entries(answers).filter(([idx, selected]) => {
+  const answeredCount = Object.keys(checked).length;
+  const incorrectCount = Object.entries(checked).filter(([idx, result]) => {
     const idxNum = Number.parseInt(idx);
-    return selected !== displayQuestions[idxNum].answer;
+    return result !== displayQuestions[idxNum]?.answer;
   }).length;
 
   return (
     <div
-      className={`md:min-h-screen fixed md:static inset-0 md:inset-auto overflow-y-auto transition-colors duration-300 ${
-        darkMode
-          ? "bg-gradient-to-br from-slate-900 to-slate-800"
-          : "bg-gradient-to-br from-blue-50 to-indigo-50"
+      className={`md:min-h-screen fixed md:static inset-0 md:inset-auto z-40 md:z-auto overflow-y-auto transition-colors duration-300 ${
+        "bg-background"
       }`}
     >
-      <div className="p-4 py-8">
+      {/* Phones: full-screen (navbar hidden). Desktop: clear the fixed 80px navbar. */}
+      <div className="p-4 py-8 md:pt-28">
         <div className="max-w-2xl mx-auto">
           <div className="flex justify-between items-center mb-6 flex-wrap gap-2">
             <h1
               className={`text-2xl font-bold ${
-                darkMode ? "text-white" : "text-gray-900"
+                "text-foreground"
               }`}
             >
               {retryMode
-                ? "Retry Incorrect Questions"
-                : `${currentSubject?.name || "Practice Test"} > ${currentSet?.name || "Set"}`}
+                ? t("practice.retryTitle")
+                : `${currentSubject?.name || t("practice.fallbackSubject")} > ${currentSet?.name || t("practice.fallbackSet")}`}
             </h1>
             <div className="flex gap-2 flex-wrap">
               <Button
                 variant="outline"
                 onClick={handleEditMcqs}
                 className={`${
-                  darkMode
-                    ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                    : ""
+                  ""
                 }`}
               >
-                Edit Question
+                {t("practice.editQuestion")}
               </Button>
               <Button variant="outline" onClick={onBack}>
-                Back
+                {t("common.back")}
               </Button>
               {onOpenMobileSidebar && (
                 <Button variant="outline" onClick={onOpenMobileSidebar}>
-                  Menu
+                  {t("practice.menu")}
                 </Button>
               )}
             </div>
           </div>
 
-          {editingQuestionIndex !== null ? (
+          {editingQuestionIndex !== null && editingSource ? (
             <QuestionEditor
               key={`edit-${editingQuestionIndex}`}
               mode="edit"
-              initialData={displayQuestions[editingQuestionIndex]}
+              initialData={editingSource}
               onSave={handleSaveQuestion}
               onCancel={() => setEditingQuestionIndex(null)}
               darkMode={darkMode}
@@ -330,15 +394,15 @@ export default function PracticeTest({
             />
           ) : (
             <>
-              <Card className={darkMode ? "bg-slate-800 border-slate-700" : ""}>
+              <Card className={""}>
                 <CardContent className="pt-6 space-y-4">
                   <div className="flex justify-between items-center">
                     <span
                       className={`text-sm font-semibold ${
-                        darkMode ? "text-slate-300" : "text-gray-600"
+                        "text-gray-600 dark:text-slate-300"
                       }`}
                     >
-                      Question {currentIndex + 1} / {displayQuestions.length}
+                      {t("practice.questionOf", { current: currentIndex + 1, total: displayQuestions.length })}
                     </span>
                     <div className="flex gap-2">
                       <Button
@@ -347,7 +411,7 @@ export default function PracticeTest({
                         onClick={handleToggleShuffle}
                         className="text-xs"
                       >
-                        {shuffle ? "Shuffled" : "Ordered"}
+                        {shuffle ? t("practice.shuffled") : t("practice.ordered")}
                       </Button>
                       <Button
                         size="sm"
@@ -355,24 +419,22 @@ export default function PracticeTest({
                         onClick={handleToggleMix}
                         className="text-xs"
                       >
-                        {mixOptions ? "Mixed" : "Original"}
+                        {mixOptions ? t("practice.mixed") : t("practice.original")}
                       </Button>
                     </div>
                   </div>
 
                   <div
                     className={`p-4 rounded-lg border ${
-                      darkMode
-                        ? "bg-slate-900 border-slate-600 text-slate-100"
-                        : "bg-blue-50 border-blue-200"
+                      "bg-blue-50 border-blue-200 dark:bg-slate-900 dark:border-slate-600 dark:text-slate-100"
                     }`}
                   >
                     <h2
                       className={`text-lg font-semibold break-words w-full whitespace-pre-wrap ${
-                        darkMode ? "text-slate-100" : "text-gray-900"
+                        "text-foreground"
                       }`}
                     >
-                      <span dangerouslySetInnerHTML={{ __html: current.q || "" }} />
+                      <SafeHtml html={current.q || ""} />
                     </h2>
                   </div>
 
@@ -380,25 +442,34 @@ export default function PracticeTest({
                     {current.opts.map((option, index) => {
                       const selected = selectedAnswer === index;
                       const label = String.fromCharCode(65 + index); // A B C D
+                      // After checking: the correct option is green, a wrong pick is red.
+                      const isRightOption = showAnswer && index === current.answer;
+                      const isWrongPick = showAnswer && index === checkedAnswer && checkedAnswer !== current.answer;
 
                       return (
                         <button
                           key={index}
                           disabled={showAnswer}
+                          aria-pressed={selected}
                           onClick={() =>
                             !showAnswer &&
                             setAnswers({ ...answers, [currentIndex]: index })
                           }
                           className={`
-                        w-full flex items-center justify-between
-                        px-5 py-4 rounded-xl border
-                        transition-all
+                        w-full flex items-center justify-between gap-3
+                        px-5 py-4 rounded-xl border text-left
+                        transition-colors
                         ${
-                          darkMode
-                            ? "bg-slate-700 border-slate-600 hover:bg-slate-600"
-                            : "bg-white border-gray-300 hover:bg-gray-50"
+                          isRightOption
+                            ? "border-green-600 bg-green-50 dark:border-green-500 dark:bg-green-950/60"
+                            : isWrongPick
+                              ? "border-red-600 bg-red-50 dark:border-red-500 dark:bg-red-950/60"
+                              : showAnswer
+                                ? "bg-card border-border opacity-70"
+                                : "bg-card border-border hover:bg-accent"
                         }
-                        ${selected ? "ring-2 ring-blue-500" : ""}
+                        ${selected && !showAnswer ? "ring-2 ring-blue-500" : ""}
+                        disabled:cursor-default
                       `}
                         >
                           <div className="flex items-center gap-4">
@@ -407,9 +478,7 @@ export default function PracticeTest({
                             w-9 h-9 flex items-center justify-center
                             rounded-md font-semibold text-sm
                             ${
-                              darkMode
-                                ? "bg-slate-600 text-slate-100"
-                                : "bg-gray-200 text-gray-800"
+                              "bg-secondary text-secondary-foreground"
                             }
                           `}
                             >
@@ -418,40 +487,50 @@ export default function PracticeTest({
 
                             <span
                               className={`break-words w-full whitespace-pre-wrap ${
-                                darkMode ? "text-slate-100" : "text-gray-900"
+                                "text-foreground"
                               }`}
                             >
-                              <span dangerouslySetInnerHTML={{ __html: option }} />
+                              <SafeHtml html={option} />
                             </span>
                           </div>
 
-                          <div
-                            className={`
-                          w-5 h-5 rounded-full border-2
+                          {isRightOption ? (
+                            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-green-700 text-white">
+                              <Check className="size-4" aria-hidden="true" />
+                              <span className="sr-only">{t("practice.correctAnswerSr")}</span>
+                            </span>
+                          ) : isWrongPick ? (
+                            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-red-600 text-white">
+                              <X className="size-4" aria-hidden="true" />
+                              <span className="sr-only">{t("practice.yourAnswerIncorrectSr")}</span>
+                            </span>
+                          ) : (
+                            <div
+                              className={`
+                          w-5 h-5 shrink-0 rounded-full border-2
                           flex items-center justify-center
                           ${
                             selected
                               ? "border-blue-500"
-                              : darkMode
-                              ? "border-slate-400"
-                              : "border-gray-400"
+                              : "border-gray-400 dark:border-slate-400"
                           }
                         `}
-                          >
-                            {selected && (
-                              <div className="w-2.5 h-2.5 rounded-full bg-blue-500" />
-                            )}
-                          </div>
+                            >
+                              {selected && (
+                                <div className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                              )}
+                            </div>
+                          )}
                         </button>
                       );
                     })}
                   </div>
                   {selectedAnswer !== undefined && !showAnswer && (
                     <Button
-                      onClick={() => setShowAnswer(true)}
+                      onClick={() => setChecked({ ...checked, [currentIndex]: selectedAnswer })}
                       className="w-full bg-indigo-600 hover:bg-indigo-700"
                     >
-                      Show Answer
+                      {t("practice.showAnswer")}
                     </Button>
                   )}
 
@@ -460,45 +539,37 @@ export default function PracticeTest({
                       <div
                         className={`p-4 rounded-lg ${
                           isCorrect
-                            ? darkMode
-                              ? "bg-green-900 border border-green-700 text-green-100"
-                              : "bg-green-50 border border-green-200"
-                            : darkMode
-                            ? "bg-red-900 border border-red-700 text-red-100"
-                            : "bg-red-50 border border-red-200"
+                            ? "bg-green-50 border border-green-200 dark:bg-green-900 dark:border dark:border-green-700 dark:text-green-100"
+                            : "bg-red-50 border border-red-200 dark:bg-red-900 dark:border dark:border-red-700 dark:text-red-100"
                         }`}
                       >
                         <p
                           className={`font-semibold ${
                             isCorrect
-                              ? darkMode
-                                ? "text-green-100"
-                                : "text-green-900"
-                              : darkMode
-                              ? "text-red-100"
-                              : "text-red-900"
+                              ? "text-green-900 dark:text-green-100"
+                              : "text-red-900 dark:text-red-100"
                           }`}
                         >
-                          {isCorrect ? "Correct!" : "Incorrect"}
+                          {isCorrect ? t("practice.correct") : t("practice.incorrect")}
                         </p>
                         <div
                           className={`text-sm mt-1 ${
-                            darkMode ? "text-slate-200" : "text-gray-700"
+                            "text-gray-700 dark:text-slate-200"
                           }`}
                         >
-                          Correct answer:{" "}
+                          {t("practice.correctAnswerLabel")}{" "}
                           <span className="font-semibold">
-                            <span dangerouslySetInnerHTML={{ __html: current.opts[current.answer] }} />
+                            <SafeHtml html={current.opts[current.answer]} />
                           </span>
                         </div>
                         {current.explanation && (
                           <div
                             className={`text-sm mt-2 italic break-words w-full whitespace-pre-wrap ${
-                              darkMode ? "text-slate-200" : "text-gray-700"
+                              "text-gray-700 dark:text-slate-200"
                             }`}
                           >
-                            <strong>Explanation:</strong>{" "}
-                            <span dangerouslySetInnerHTML={{ __html: current.explanation }} />
+                            <strong>{t("practice.explanationLabel")}</strong>{" "}
+                            <SafeHtml html={current.explanation} />
                           </div>
                         )}
                       </div>
@@ -510,12 +581,11 @@ export default function PracticeTest({
                       variant="outline"
                       onClick={() => {
                         setCurrentIndex(Math.max(0, currentIndex - 1));
-                        setShowAnswer(false);
                       }}
                       disabled={currentIndex === 0}
                       className="flex-1"
                     >
-                      Previous
+                      {t("common.previous")}
                     </Button>
                     <Button
                       onClick={() => {
@@ -525,22 +595,21 @@ export default function PracticeTest({
                             currentIndex + 1
                           )
                         );
-                        setShowAnswer(false);
                       }}
                       disabled={currentIndex === displayQuestions.length - 1}
                       className="flex-1 bg-blue-600 hover:bg-blue-700"
                     >
-                      Next
+                      {t("common.next")}
                     </Button>
                     <Button
                       variant="outline"
                       onClick={() => {
                         setCurrentIndex(0);
                         setAnswers({});
-                        setShowAnswer(false);
+                        setChecked({});
                       }}
                     >
-                      Reset
+                      {t("practice.reset")}
                     </Button>
                   </div>
                 </CardContent>
@@ -548,42 +617,39 @@ export default function PracticeTest({
 
               <div
                 className={`text-center text-sm mb-4 mt-4 ${
-                  darkMode ? "text-slate-400" : "text-gray-600"
+                  "text-muted-foreground"
                 }`}
               >
-                Answered: {Object.keys(answers).length} /{" "}
-                {displayQuestions.length}
+                {t("practice.answered", { answered: answeredCount, total: displayQuestions.length })}
                 {incorrectCount > 0 && (
                   <span
                     className={`block font-semibold mt-1 ${
-                      darkMode ? "text-orange-400" : "text-red-600"
+                      "text-red-600 dark:text-orange-400"
                     }`}
                   >
-                    {incorrectCount} incorrect so far
+                    {t("practice.incorrectSoFar", { count: incorrectCount })}
                   </span>
                 )}
               </div>
 
-              {Object.keys(answers).length === displayQuestions.length && (
+              {answeredCount === displayQuestions.length && (
                 <div className="flex gap-3">
                   {!retryMode && incorrectCount > 0 && (
                     <Button
                       onClick={handleRetryIncorrect}
                       className="flex-1 bg-orange-600 hover:bg-orange-700"
                     >
-                      Retry Incorrect ({incorrectCount})
+                      {t("practice.retryIncorrect", { count: incorrectCount })}
                     </Button>
                   )}
                   {retryMode && (
                     <Button
                       onClick={handleExitRetry}
                       className={`flex-1 ${
-                        darkMode
-                          ? "bg-slate-700 hover:bg-slate-600"
-                          : "bg-gray-600 hover:bg-gray-700"
+                        "bg-gray-600 hover:bg-gray-700 dark:bg-slate-700 dark:hover:bg-slate-600"
                       }`}
                     >
-                      Exit Retry Mode
+                      {t("practice.exitRetry")}
                     </Button>
                   )}
                 </div>
@@ -591,13 +657,6 @@ export default function PracticeTest({
             </>
           )}
 
-          <EditMcqsWarningModal
-            isOpen={showEditWarning}
-            darkMode={darkMode}
-            onConfirm={handleEditMcqs}
-            onCancel={() => setShowEditWarning(false)}
-            isExamActive={false}
-          />
         </div>
       </div>
     </div>

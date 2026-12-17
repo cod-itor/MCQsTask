@@ -1,18 +1,28 @@
 "use client";
 
 import type React from "react";
-import { ArrowLeft } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import {
+  ArrowLeft,
+  Braces,
+  FolderOpen,
+  Headphones,
+  LayoutList,
+  Plus,
+  Save,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import { useSubjects } from "@/lib/subject-context";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ListeningStructuredEditor } from "./listening-structured-editor";
@@ -23,10 +33,19 @@ import { HowToImportModal } from "@/components/how-to-import-modal";
 import { SearchListening } from "./search-listening";
 import { parseListeningJSONFile, exportListeningToJSON } from "@/lib/listening-file-handler";
 import { toast } from "sonner";
+import { withoutInlineImages } from "@/lib/image-storage";
+import {
+  areListsEqual,
+  formatErrorList,
+  getPayloadSizeError,
+  multilineToast,
+  useUnsavedChangesWarning,
+} from "@/lib/editor-utils";
 import { validateListeningQuestions } from "@/lib/listening-validation";
-import { Upload, AlertCircle, CheckCircle, FileText, Plus, Loader2 } from "lucide-react";
 import type { ListeningQuestion } from "@/lib/types";
-import { motion } from "framer-motion";
+import { truncateName } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import { rich } from "@/lib/i18n/rich";
 
 const generateUniqueId = () => crypto.randomUUID();
 
@@ -43,6 +62,9 @@ const ensureUniqueIds = (questions: ListeningQuestion[]): ListeningQuestion[] =>
   });
 };
 
+/** Listening accent: violet-600 keeps white text above 4.5:1 contrast. */
+const accentButton = "bg-violet-600 text-white hover:bg-violet-700 dark:bg-violet-600 dark:hover:bg-violet-700";
+
 interface ListeningEditorPageProps {
   onLoaded: () => void;
   darkMode: boolean;
@@ -54,6 +76,9 @@ export function ListeningEditorPage({
   darkMode,
   onBack,
 }: ListeningEditorPageProps) {
+  const t = useT();
+  /** "1 word", "30 words" */
+  const countWords = (n: number) => t("listeningEditor.wordCount", { count: n });
   const { subjects, activeSubjectId, activeListeningSetId, getListeningSet, updateListeningSet, createListeningSet, setActiveListeningSet } = useSubjects();
   const [questions, setQuestions] = useState<ListeningQuestion[]>([]);
   const [filteredQuestions, setFilteredQuestions] = useState<ListeningQuestion[]>([]);
@@ -64,10 +89,14 @@ export function ListeningEditorPage({
   const [pendingImportQuestions, setPendingImportQuestions] = useState<ListeningQuestion[]>([]);
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
   const currentSet = getListeningSet(activeSubjectId, activeListeningSetId);
-  const hasUnsavedChanges = JSON.stringify(questions) !== JSON.stringify(lastValidQuestions);
+  const hasUnsavedChanges = !areListsEqual(questions, lastValidQuestions);
+
+  // Warn before a refresh or tab close loses unsaved edits.
+  useUnsavedChangesWarning(hasUnsavedChanges);
 
   useEffect(() => {
     document.body.classList.add("exam-mode");
@@ -96,6 +125,8 @@ export function ListeningEditorPage({
     }
   }, [activeSubjectId, activeListeningSetId]);
 
+  const openFilePicker = () => fileInputRef.current?.click();
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -105,82 +136,120 @@ export function ListeningEditorPage({
       const parsed = JSON.parse(text);
       if (Array.isArray(parsed) && parsed.length > 0) {
         if ("opts" in parsed[0] || "options" in parsed[0]) {
-          toast.error("This file is for MCQs. Please import it in the MCQ editor.");
+          toast.error(t("listeningEditor.mcqFile"));
           e.target.value = '';
           return;
         }
         if ("header" in parsed[0] || "content" in parsed[0]) {
-          toast.error("This file is for Reading Passages. Please import it in the Reading editor.");
+          toast.error(t("listeningEditor.readingFile"));
           e.target.value = '';
           return;
         }
       }
-    } catch (err) { }
+    } catch {
+      // Ignore JSON parse errors here; parseListeningJSONFile will catch and report them
+    }
 
-    const result = await parseListeningJSONFile(file);
+    const result = await parseListeningJSONFile(file, t);
     if (result.isValid && result.questions) {
       const withIds = ensureUniqueIds(result.questions);
+      if (questions.length === 0) {
+        // Nothing to replace or add to: just add the words.
+        setQuestions(withIds);
+        setFilteredQuestions(withIds);
+        toast.success(t("listeningEditor.addedNotSaved", { words: countWords(withIds.length) }));
+        e.target.value = ''; // allow importing the same file again
+        return;
+      }
       setPendingImportQuestions(withIds);
       setShowImportBehavior(true);
     } else {
-      const errorDetails = result.errors
-        .map((e) => `${e.questionIndex >= 0 ? `Word ${e.questionIndex + 1}` : "File"}: ${e.message}`)
-        .join("\n");
-      toast.error(`Failed to load file:\n${errorDetails}`);
+      const errorDetails = formatErrorList(
+        result.errors.map((e) =>
+          e.questionIndex >= 0
+            ? t("listeningEditor.errorInWord", { number: e.questionIndex + 1, message: e.message })
+            : t("listeningEditor.errorInFile", { message: e.message })
+        ),
+        undefined,
+        t
+      );
+      toast.error(t("listeningEditor.importFailed"), { description: errorDetails, ...multilineToast });
     }
     e.target.value = '';
   };
 
   const handleImportBehavior = async (behavior: "override" | "add" | "new", newSetName?: string) => {
     if (behavior === "new" && activeSubjectId) {
-      const defaultName = newSetName?.trim() || `New Set`;
-      const newId = await createListeningSet(activeSubjectId, defaultName, pendingImportQuestions);
+      const defaultName = newSetName?.trim() || t("listeningEditor.newSetName");
+      const sizeError = getPayloadSizeError(withoutInlineImages(pendingImportQuestions), t("listeningEditor.sizeHint"), t);
+      if (sizeError) {
+        toast.error(sizeError);
+        throw new Error(sizeError);
+      }
+      let newId: string;
+      try {
+        newId = await createListeningSet(activeSubjectId, defaultName, pendingImportQuestions);
+      } catch (error) {
+        toast.error(t("listeningEditor.createFailed", { name: truncateName(defaultName) }));
+        // Let the import dialog stay open so the user can retry.
+        throw error;
+      }
       setActiveListeningSet(newId);
 
       setQuestions(pendingImportQuestions);
       setFilteredQuestions(pendingImportQuestions);
-      toast.success(`Successfully created "${defaultName}" with ${pendingImportQuestions.length} Words`);
+      toast.success(t("listeningEditor.created", { name: truncateName(defaultName), words: countWords(pendingImportQuestions.length) }));
     } else if (behavior === "override") {
       setQuestions(pendingImportQuestions);
       setFilteredQuestions(pendingImportQuestions);
-      toast.success(`Successfully loaded ${pendingImportQuestions.length} Words (Overridden existing)`);
+      toast.success(t("listeningEditor.importReplaced", { words: countWords(pendingImportQuestions.length) }));
     } else {
       const combined = [...questions, ...pendingImportQuestions];
       setQuestions(combined);
       setFilteredQuestions(combined);
-      toast.success(`Successfully added ${pendingImportQuestions.length} Words (${combined.length} total)`);
+      toast.success(t("listeningEditor.importAdded", { words: countWords(pendingImportQuestions.length), total: combined.length }));
     }
     setShowImportBehavior(false);
     setPendingImportQuestions([]);
   };
 
   const handleClearAll = () => {
+    // Only clears the editor: the saved file changes when the user saves.
+    const previous = questions;
     setQuestions([]);
     setFilteredQuestions([]);
-    setLastValidQuestions([]);
-    toast.success(`Deleted all words`);
+    toast.success(t("listeningEditor.cleared", { words: countWords(previous.length) }), {
+      action: {
+        label: t("listeningEditor.undo"),
+        onClick: () => {
+          setQuestions(previous);
+          setFilteredQuestions(previous);
+        },
+      },
+    });
   };
 
   const handleSave = () => {
     if (!activeSubjectId) {
-      toast.error("Please select a subject first");
+      toast.error(t("listeningEditor.selectSubject"));
       return;
     }
 
-    const validation = validateListeningQuestions(questions);
+    const validation = validateListeningQuestions(questions, t);
     if (!validation.isValid) {
-      const errorDetails = validation.errors
-        .map((e) => `Word ${e.questionIndex + 1}: ${e.message}`)
-        .join("\n");
-      toast.error(`Validation failed:\n${errorDetails}`);
+      const errorDetails = formatErrorList(
+        validation.errors.map((e) => t("listeningEditor.errorInWord", { number: e.questionIndex + 1, message: e.message })),
+        undefined,
+        t
+      );
+      toast.error(t("listeningEditor.needsFixing"), { description: errorDetails, ...multilineToast });
       return;
     }
 
-    const payloadString = JSON.stringify(questions);
-    const sizeInBytes = new Blob([payloadString]).size;
-    // Next.js Server Actions limit is 5MB. We check against 4.8MB to be safe.
-    if (sizeInBytes > 4800000) {
-      toast.error(`Error: Data size is ${(sizeInBytes / 1024 / 1024).toFixed(2)}MB, which exceeds the 5MB limit. Please remove or compress some images.`);
+    // Vercel rejects request bodies over 4.5 MB, so check before trying to save.
+    const sizeError = getPayloadSizeError(withoutInlineImages(questions), t("listeningEditor.sizeHint"), t);
+    if (sizeError) {
+      toast.error(sizeError);
       return;
     }
 
@@ -191,16 +260,23 @@ export function ListeningEditorPage({
     if (!activeSubjectId || !activeListeningSetId) return;
     setIsSaving(true);
     try {
-      await updateListeningSet(activeSubjectId, activeListeningSetId, questions);
-      setLastValidQuestions(questions);
-      toast.success(`Saved ${questions.length} Words to "${currentSet?.name || 'Set'}"`);
+      // New images are uploaded to Storage while saving: keep the saved version.
+      const saved = await updateListeningSet(activeSubjectId, activeListeningSetId, questions);
+      setQuestions(saved);
+      setFilteredQuestions((prev) => prev.map((q) => saved.find((item) => item.id === q.id) ?? q));
+      setLastValidQuestions(saved);
+      toast.success(
+        currentSet?.name
+          ? t("listeningEditor.savedTo", { words: countWords(questions.length), name: truncateName(currentSet.name) })
+          : t("listeningEditor.saved", { words: countWords(questions.length) })
+      );
       setShowSaveDialog(false);
 
       setTimeout(() => {
         onLoaded();
       }, 1500);
-    } catch (error) {
-      toast.error("Failed to save words");
+    } catch {
+      toast.error(t("listeningEditor.saveFailed"));
     } finally {
       setIsSaving(false);
     }
@@ -209,7 +285,7 @@ export function ListeningEditorPage({
   const handleRollback = () => {
     setQuestions(lastValidQuestions);
     setFilteredQuestions(lastValidQuestions);
-    toast.success("Reverted to last saved state");
+    toast.success(t("listeningEditor.reverted"));
   };
 
   const handleLoadExample = () => {
@@ -220,18 +296,18 @@ export function ListeningEditorPage({
     }];
     setQuestions(example as ListeningQuestion[]);
     setFilteredQuestions(example as ListeningQuestion[]);
-    toast.success("Example word loaded");
+    toast.success(t("listeningEditor.exampleLoaded"));
   };
 
   const handleAddManual = () => {
     const newQ: ListeningQuestion = {
       id: generateUniqueId(),
-      q: "New word",
+      q: t("listeningEditor.newWord"),
     };
     const updated = [newQ, ...questions];
     setQuestions(updated);
     setFilteredQuestions(updated);
-    toast.success("New word added");
+    toast.success(t("listeningEditor.wordAdded"));
     setActiveTab("guided");
   };
 
@@ -251,333 +327,293 @@ export function ListeningEditorPage({
   const canSave = questions.length > 0 && hasUnsavedChanges;
   const canRollback = hasUnsavedChanges;
   const isEmptyState = questions.length === 0;
+  const hasFile = Boolean(activeSubjectId && activeListeningSetId);
 
   return (
-    <div
-      className={`fixed inset-0 overflow-y-auto pb-12 transition-colors duration-300 z-50 ${
-        darkMode ? "bg-slate-900" : "bg-gray-50"
-      }`}
-    >
-      <div className="max-w-5xl mx-auto pt-6 px-4 pb-8 space-y-6">
-        {/* Header Section */}
-        <div
-          className={`sticky top-0 z-40 -mx-4 px-4 py-4 mb-6 border-b backdrop-blur-md ${
-            darkMode
-              ? "bg-slate-900/80 border-slate-700"
-              : "bg-white/80 border-gray-200 shadow-sm"
-          }`}
-        >
-          <div className="max-w-5xl mx-auto flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div className="flex items-center gap-3">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={handleBack}
-                className={darkMode ? "hover:bg-slate-800" : ""}
-              >
-                <ArrowLeft className="w-4 h-4 mr-2" />
-                Back
-              </Button>
-              <div>
-                <h1
-                  className={`text-2xl font-bold ${
-                    darkMode ? "text-white" : "text-gray-900"
-                  }`}
-                >
-                  Listening Editor
-                </h1>
-                {currentSubject && currentSet && (
-                  <p
-                    className={`text-sm ${
-                      darkMode ? "text-gray-400" : "text-gray-600"
-                    }`}
-                  >
-                    {currentSubject.name} &gt; {currentSet.name} • {questions.length} word
-                    {questions.length !== 1 ? "s" : ""}
-                    {hasUnsavedChanges && " • Unsaved changes"}
-                  </p>
-                )}
-              </div>
-            </div>
+    <div className="fixed inset-0 z-50 overflow-x-hidden overflow-y-auto overscroll-contain bg-background text-foreground">
+      {/* One hidden file input, opened by the "Import" buttons. */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json"
+        onChange={handleFileUpload}
+        className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+      />
 
-            {/* Action Buttons */}
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              {!isEmptyState && (
-                <>
-                  <Button
-                    onClick={handleSave}
-                    disabled={!canSave || isSaving}
-                    className="bg-purple-600 hover:bg-purple-700 text-white gap-2"
-                  >
-                    <CheckCircle className="w-4 h-4" />
-                    {isSaving ? "Saving..." : "Save Changes"}
-                  </Button>
-                  <EditorActionsMenu
-                    onExport={() =>
-                      exportListeningToJSON(
-                        questions,
-                        `${currentSubject?.name || "listening"}.json`
-                      )
-                    }
-                    onRollback={handleRollback}
-                    onClearAll={handleClearAll}
-                    canRollback={canRollback}
-                    hasMcqs={questions.length > 0}
-                    darkMode={darkMode}
-                  />
-                  <HowToImportModal category="Audio Flashcard" darkMode={darkMode} />
-                </>
+      {/* Sticky header */}
+      <header className="sticky top-0 z-30 border-b bg-background md:bg-background/80 md:backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 md:px-6">
+          <Button variant="ghost" onClick={handleBack} className="-ml-2 h-11 gap-1.5 px-3 md:h-9">
+            <ArrowLeft aria-hidden="true" />
+            {t("common.back")}
+          </Button>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="hidden size-10 shrink-0 items-center justify-center rounded-xl bg-violet-500/10 text-violet-600 sm:flex dark:text-violet-400"
+            >
+              <Headphones className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-semibold tracking-tight md:text-xl">{t("listeningEditor.title")}</h1>
+              {currentSubject && currentSet && (
+                <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
+                  <span className="min-w-0 max-w-full truncate">{currentSubject.name}</span>
+                  <span aria-hidden="true">›</span>
+                  <span className="sr-only">, </span>
+                  <span className="min-w-0 max-w-full truncate">{currentSet.name}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="sr-only">, </span>
+                  <span className="whitespace-nowrap">{countWords(questions.length)}</span>
+                  {hasUnsavedChanges && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="sr-only">, </span>
+                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-warning">
+                        <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+                        {t("listeningEditor.unsavedChanges")}
+                      </span>
+                    </>
+                  )}
+                </p>
               )}
             </div>
           </div>
-        </div>
 
-        <div className="max-w-7xl mx-auto">
-          {/* Subject Warning */}
-          {(!activeSubjectId || !activeListeningSetId) && (
-            <div
-              className={`mb-6 p-4 rounded-lg flex items-center gap-3 ${
-                darkMode
-                  ? "bg-yellow-900/30 border border-yellow-700 text-yellow-100"
-                  : "bg-yellow-50 border border-yellow-200 text-yellow-900"
-              }`}
-            >
-              <AlertCircle className="w-5 h-5 flex-shrink-0" />
-              <p className="font-medium">
-                Please select a file from the dashboard to start editing
-              </p>
-            </div>
-          )}
-
-          {/* Empty State */}
-          {isEmptyState && activeSubjectId && activeListeningSetId && (
-            <motion.div 
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5 }}
-            >
-              <Card
-                className={`border-2 border-dashed ${
-                  darkMode
-                    ? "bg-slate-800/50 border-slate-600"
-                    : "bg-white border-gray-300"
-                }`}
-              >
-                <CardContent className="py-12">
-                <div className="text-center max-w-md mx-auto">
-                  <div className="text-4xl mb-3">🎧</div>
-                  <h2
-                    className={`text-2xl font-bold mb-2 ${
-                      darkMode ? "text-white" : "text-gray-900"
-                    }`}
-                  >
-                    No Words Yet
-                  </h2>
-                  <p
-                    className={`mb-6 ${
-                      darkMode ? "text-gray-400" : "text-gray-600"
-                    }`}
-                  >
-                    Get started by adding words or importing a JSON file
-                  </p>
-
-                  <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                    <div>
-                      <input
-                        type="file"
-                        accept=".json"
-                        onChange={handleFileUpload}
-                        className="hidden"
-                        id="json-upload-empty"
-                      />
-                      <label htmlFor="json-upload-empty">
-                        <Button
-                          asChild
-                          className="gap-2 w-full sm:w-auto bg-purple-600 hover:bg-purple-700 text-white cursor-pointer"
-                        >
-                          <span>
-                            <Upload className="w-4 h-4" />
-                            Import JSON File
-                          </span>
-                        </Button>
-                      </label>
-                    </div>
-
-                    <Button
-                      variant="outline"
-                      onClick={handleAddManual}
-                      className="gap-2"
-                    >
-                      <Plus className="w-4 h-4" />
-                      Add Manually
-                    </Button>
-
-                    <Button
-                      variant="outline"
-                      onClick={handleLoadExample}
-                      className="gap-2"
-                    >
-                      Load Example
-                    </Button>
-
-                    <HowToImportModal category="Audio Flashcard" darkMode={darkMode} />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </motion.div>
-          )}
-
-          {/* Main Editor Content */}
+          {/* Actions */}
           {!isEmptyState && (
-            <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-                <div className="flex-1 w-full">
-                  <SearchListening
-                    questions={questions}
-                    onFilterChange={setFilteredQuestions}
-                    darkMode={darkMode}
-                  />
-                </div>
-                <div className="flex gap-2 w-full sm:w-auto">
-                  <Button
-                    onClick={handleAddManual}
-                    className="gap-2 flex-1 sm:flex-none bg-purple-600 hover:bg-purple-700 text-white"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Add Word
-                  </Button>
-                  <div>
-                    <input
-                      type="file"
-                      accept=".json"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                      id="json-upload"
-                    />
-                    <label htmlFor="json-upload">
-                      <Button
-                         asChild
-                         variant="outline"
-                         className="gap-2 cursor-pointer"
-                      >
-                         <span>
-                           <Upload className="w-4 h-4" />
-                           Import
-                         </span>
-                      </Button>
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              {/* Editor Tabs */}
-              <Tabs
-                value={activeTab}
-                onValueChange={(val) => setActiveTab(val as "guided" | "json")}
+            <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
+              <Button
+                onClick={handleSave}
+                disabled={!canSave || isSaving}
+                pending={isSaving}
+                pendingText={t("common.saving")}
+                className={`h-11 flex-1 sm:flex-none md:h-9 ${accentButton}`}
               >
-                <TabsList
-                  className={`grid w-full grid-cols-2 ${
-                    darkMode ? "bg-slate-800" : ""
-                  }`}
-                >
-                  <TabsTrigger value="guided">Visual Editor</TabsTrigger>
-                  <TabsTrigger value="json">JSON Editor</TabsTrigger>
-                </TabsList>
-
-                <TabsContent value="guided" className="space-y-4 mt-6">
-                  <ListeningStructuredEditor
-                    questions={questions}
-                    onChange={setQuestions}
-                    displayedQuestions={filteredQuestions}
-                    darkMode={darkMode}
-                  />
-                </TabsContent>
-
-                <TabsContent value="json" className="mt-6">
-                  <ListeningJSONEditor
-                    questions={questions}
-                    onChange={setQuestions}
-                    darkMode={darkMode}
-                  />
-                </TabsContent>
-              </Tabs>
+                <Save aria-hidden="true" />
+                {t("listeningEditor.saveChanges")}
+              </Button>
+              <EditorActionsMenu
+                onExport={() =>
+                  exportListeningToJSON(
+                    questions,
+                    `${currentSubject?.name || "listening"}.json`
+                  )
+                }
+                onRollback={handleRollback}
+                onClearAll={handleClearAll}
+                canRollback={canRollback}
+                hasMcqs={questions.length > 0}
+                darkMode={darkMode}
+              />
+              <HowToImportModal category="Audio Flashcard" darkMode={darkMode} compact />
             </div>
           )}
         </div>
+      </header>
 
-        <AlertDialog open={showSaveDialog} onOpenChange={setShowSaveDialog}>
-          <AlertDialogContent
-            className={darkMode ? "bg-slate-800 border-slate-700" : ""}
+      <main className="mx-auto max-w-5xl px-4 pt-6 pb-16 md:px-6">
+        {/* No file selected */}
+        {!hasFile && (
+          <section
+            aria-labelledby="listening-no-file-title"
+            className="animate-in fade-in slide-in-from-bottom-2 rounded-2xl border border-dashed bg-card px-6 py-12 text-center duration-300 motion-reduce:animate-none sm:px-10"
           >
-            <AlertDialogTitle>Save Words?</AlertDialogTitle>
-            <AlertDialogDescription>
-              You are about to save {questions.length} Word(s) to "
-              {currentSubject?.name} &gt; {currentSet?.name}
-              ". This will replace the existing words for this file.
-            </AlertDialogDescription>
-            <div className="flex gap-3 justify-end">
-              <AlertDialogCancel
-                disabled={isSaving}
-                className={darkMode ? "bg-slate-700 border-slate-600" : ""}
+            <div className="mx-auto flex max-w-md flex-col items-center">
+              <span
+                aria-hidden="true"
+                className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-warning/10 text-warning"
               >
-                Cancel
-              </AlertDialogCancel>
-              <Button
-                onClick={confirmSave}
-                disabled={isSaving}
-                className="bg-purple-600 hover:bg-purple-700 text-white"
-              >
-                {isSaving ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Saving...
-                  </>
-                ) : (
-                  "Save"
-                )}
+                <FolderOpen className="size-7" />
+              </span>
+              <h2 id="listening-no-file-title" className="text-xl font-semibold tracking-tight">
+                {t("listeningEditor.noFileTitle")}
+              </h2>
+              <p className="mt-2 text-pretty text-sm text-muted-foreground">
+                {t("listeningEditor.noFileBody")}
+              </p>
+              <Button variant="outline" onClick={handleBack} className="mt-6 h-11 md:h-9">
+                <ArrowLeft aria-hidden="true" />
+                {t("listeningEditor.backToDashboard")}
               </Button>
             </div>
-          </AlertDialogContent>
-        </AlertDialog>
+          </section>
+        )}
 
-        <ImportBehaviorModal
-          open={showImportBehavior}
-          onOpenChange={setShowImportBehavior}
-          newMcqs={pendingImportQuestions}
-          existingMcqCount={questions.length}
-          onConfirm={handleImportBehavior}
-          darkMode={darkMode}
-        />
-
-        <AlertDialog
-          open={showUnsavedDialog}
-          onOpenChange={setShowUnsavedDialog}
-        >
-          <AlertDialogContent
-            className={darkMode ? "bg-slate-800 border-slate-700" : ""}
+        {/* Empty state */}
+        {isEmptyState && hasFile && (
+          <section
+            aria-labelledby="listening-empty-title"
+            className="animate-in fade-in slide-in-from-bottom-2 rounded-2xl border border-dashed bg-card px-6 py-12 text-center duration-300 motion-reduce:animate-none sm:px-10"
           >
-            <AlertDialogTitle>Unsaved Changes</AlertDialogTitle>
-            <AlertDialogDescription>
-              You have unsaved changes. Are you sure you want to leave without
-              saving?
-            </AlertDialogDescription>
-            <div className="flex gap-3 justify-end">
-              <AlertDialogCancel
-                className={darkMode ? "bg-slate-700 border-slate-600" : ""}
+            <div className="mx-auto flex max-w-md flex-col items-center">
+              <span
+                aria-hidden="true"
+                className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-violet-500/10 text-violet-600 dark:text-violet-400"
               >
-                Stay
-              </AlertDialogCancel>
-              <Button
-                onClick={confirmNavigation}
-                variant="destructive"
-              >
-                Leave Without Saving
-              </Button>
+                <Headphones className="size-7" />
+              </span>
+              <h2 id="listening-empty-title" className="text-xl font-semibold tracking-tight">
+                {t("listeningEditor.emptyTitle")}
+              </h2>
+              <p className="mt-2 text-pretty text-sm text-muted-foreground">
+                {t("listeningEditor.emptyBody")}
+              </p>
+
+              <div className="mt-6 grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-center">
+                <Button onClick={openFilePicker} className={`h-11 md:h-9 ${accentButton}`}>
+                  <Upload aria-hidden="true" />
+                  {t("listeningEditor.importJsonFile")}
+                </Button>
+                <Button variant="outline" onClick={handleAddManual} className="h-11 md:h-9">
+                  <Plus aria-hidden="true" />
+                  {t("listeningEditor.addManually")}
+                </Button>
+                <Button variant="outline" onClick={handleLoadExample} className="h-11 md:h-9">
+                  <Sparkles aria-hidden="true" />
+                  {t("listeningEditor.loadExample")}
+                </Button>
+              </div>
+              <div className="mt-3">
+                <HowToImportModal category="Audio Flashcard" darkMode={darkMode} />
+              </div>
             </div>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
+          </section>
+        )}
+
+        {/* Main editor content */}
+        {!isEmptyState && (
+          <div className="space-y-6">
+            <div className="flex flex-col gap-3 md:flex-row md:items-start">
+              <div className="min-w-0 flex-1">
+                <SearchListening
+                  questions={questions}
+                  onFilterChange={setFilteredQuestions}
+                  darkMode={darkMode}
+                />
+              </div>
+              <div className="flex gap-2 md:shrink-0">
+                <Button
+                  onClick={handleAddManual}
+                  className={`h-11 flex-1 md:h-9 md:flex-none ${accentButton}`}
+                >
+                  <Plus aria-hidden="true" />
+                  {t("listeningEditor.addWord")}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={openFilePicker}
+                  className="h-11 flex-1 md:h-9 md:flex-none"
+                >
+                  <Upload aria-hidden="true" />
+                  {t("listeningEditor.import")}
+                </Button>
+              </div>
+            </div>
+
+            {/* Editor tabs */}
+            <Tabs
+              value={activeTab}
+              onValueChange={(val) => setActiveTab(val as "guided" | "json")}
+            >
+              <TabsList className="grid h-11 w-full grid-cols-2 sm:w-80 md:h-10">
+                <TabsTrigger value="guided">
+                  <LayoutList aria-hidden="true" />
+                  {t("listeningEditor.visualEditor")}
+                </TabsTrigger>
+                <TabsTrigger value="json">
+                  <Braces aria-hidden="true" />
+                  {t("listeningEditor.jsonEditor")}
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="guided" className="mt-4 space-y-4">
+                <ListeningStructuredEditor
+                  questions={questions}
+                  onChange={setQuestions}
+                  displayedQuestions={filteredQuestions}
+                  darkMode={darkMode}
+                />
+              </TabsContent>
+
+              <TabsContent value="json" className="mt-4">
+                <ListeningJSONEditor
+                  questions={questions}
+                  onChange={setQuestions}
+                  darkMode={darkMode}
+                />
+              </TabsContent>
+            </Tabs>
+          </div>
+        )}
+      </main>
+
+      {/* Dialogs */}
+      <AlertDialog open={showSaveDialog} onOpenChange={setShowSaveDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("listeningEditor.saveDialogTitle", { words: countWords(questions.length) })}</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">
+              {rich(t("listeningEditor.saveDialogBody"), {
+                location: (
+                  <span className="font-medium text-foreground">
+                    {`"${currentSubject?.name ?? ""} › ${currentSet?.name ?? ""}"`}
+                  </span>
+                ),
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isSaving} className="h-11 md:h-9">
+              {t("common.cancel")}
+            </AlertDialogCancel>
+            <Button
+              onClick={confirmSave}
+              pending={isSaving}
+              pendingText={t("common.saving")}
+              className={`h-11 md:h-9 ${accentButton}`}
+            >
+              {t("common.save")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <ImportBehaviorModal
+        open={showImportBehavior}
+        onOpenChange={setShowImportBehavior}
+        newMcqs={pendingImportQuestions}
+        existingMcqCount={questions.length}
+        onConfirm={handleImportBehavior}
+        darkMode={darkMode}
+        formatCount={countWords}
+      />
+
+      <AlertDialog
+        open={showUnsavedDialog}
+        onOpenChange={setShowUnsavedDialog}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("listeningEditor.leaveTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("listeningEditor.leaveBody")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-11 md:h-9">{t("listeningEditor.stay")}</AlertDialogCancel>
+            <Button
+              onClick={confirmNavigation}
+              variant="destructive"
+              className="h-11 md:h-9"
+            >
+              {t("listeningEditor.leaveConfirm")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

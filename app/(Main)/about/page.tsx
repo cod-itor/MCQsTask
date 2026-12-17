@@ -1,12 +1,15 @@
-"use client"
-
+import type { Metadata } from "next"
 import AboutUs from "@/components/pages/about-us"
-import { motion } from "framer-motion"
+import { getCurrentUser } from "@/lib/supabase/get-user"
+import { getT } from "@/lib/i18n/server"
 
-export default function AboutPage() {
-  return (
-    <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-      <AboutUs />
-    </motion.div>
-  )
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT()
+  return { title: t("meta.about") }
+}
+
+export default async function AboutPage() {
+  // Shared with the layout through React.cache (no extra auth request).
+  const user = await getCurrentUser()
+  return <AboutUs isLoggedIn={!!user} />
 }

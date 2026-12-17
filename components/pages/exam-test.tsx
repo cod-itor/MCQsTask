@@ -1,15 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSubjects } from "@/lib/subject-context";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { SafeHtml } from "@/components/safe-html";
 import type { ExamState } from "@/lib/types";
+import { getAnswerIndexForKey } from "@/lib/exam-keys";
+import { useT } from "@/lib/i18n/client";
 
 interface ExamTestProps {
   state: ExamState;
-  setState: (state: ExamState) => void;
+  /** Updates the exam from its latest value, so quick updates never overwrite each other. */
+  setState: (update: (prev: ExamState) => ExamState) => void;
   onComplete: () => void;
+  /** Leaves the exam without showing results. */
+  onExit: () => void;
   onOpenMobileSidebar?: () => void;
   darkMode?: boolean;
 }
@@ -18,26 +23,17 @@ export default function ExamTest({
   state,
   setState,
   onComplete,
+  onExit,
   onOpenMobileSidebar,
-  darkMode: darkModeProp,
+  darkMode = false,
 }: ExamTestProps) {
-  const { activeSubjectId, getMcqsForSubject, subjects } = useSubjects();
+  const t = useT();
   const [showTimeWarning, setShowTimeWarning] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+  const hasCompletedRef = useRef(false);
 
   // Get shuffled options from state (already created in exam setup)
   const shuffledOptions = state.shuffledOptions || {};
-
-  useEffect(() => {
-    if (typeof darkModeProp === "boolean") {
-      setDarkMode(darkModeProp);
-      return;
-    }
-
-    const savedDarkMode = localStorage.getItem("darkMode") === "true";
-    setDarkMode(savedDarkMode);
-  }, [darkModeProp]);
 
   // Hide navbar during exam
   useEffect(() => {
@@ -51,20 +47,13 @@ export default function ExamTest({
     };
   }, []);
 
-  useEffect(() => {
-    if (state.isActive) {
-      localStorage.setItem("examState", JSON.stringify(state));
-    }
-  }, [state]);
-
   // Prevent navigation away from exam
   useEffect(() => {
     if (!state.isActive) return;
 
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
-      e.returnValue =
-        "You have an active exam in progress. If you leave now, all your progress will be lost. Are you sure you want to leave?";
+      e.returnValue = t("exam.leaveWarning");
       return e.returnValue;
     };
 
@@ -73,43 +62,50 @@ export default function ExamTest({
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
-  }, [state.isActive]);
+  }, [state.isActive, t]);
 
+  // Countdown: one steady interval for the whole exam (not restarted by clicks).
   useEffect(() => {
     if (!state.isActive) return;
 
     const timer = setInterval(() => {
-      setState({
-        ...state,
-        timeRemaining: state.timeRemaining - 1,
-        isActive: state.timeRemaining - 1 > 0,
+      setState((prev) => {
+        if (!prev.isActive) return prev;
+        const timeRemaining = Math.max(0, prev.timeRemaining - 1);
+        return { ...prev, timeRemaining, isActive: timeRemaining > 0 };
       });
     }, 1000);
 
-    if (state.timeRemaining <= 0) {
-      localStorage.removeItem("examState");
-      sessionStorage.setItem("examState", JSON.stringify(state));
-      onComplete();
-    }
+    return () => clearInterval(timer);
+  }, [state.isActive, setState]);
 
-    if (state.timeRemaining === 300 && !showTimeWarning) {
+  // Submit automatically when time runs out.
+  useEffect(() => {
+    if (state.timeRemaining > 0 || hasCompletedRef.current) return;
+    hasCompletedRef.current = true;
+    localStorage.removeItem("examState");
+    sessionStorage.setItem("examState", JSON.stringify(state));
+    onComplete();
+  }, [state, onComplete]);
+
+  // Five-minute warning.
+  useEffect(() => {
+    if (state.timeRemaining === 300) {
       setShowTimeWarning(true);
     }
-
-    return () => clearInterval(timer);
-  }, [state, setState, onComplete, showTimeWarning]);
+  }, [state.timeRemaining]);
 
   useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
-      // Handle A-Z keys for option selection
-      const key = e.key.toUpperCase();
-      if (key >= "A" && key <= "Z") {
-        const optionIndex = key.charCodeAt(0) - 65; // A=0, B=1, C=2, etc.
+      // A-Z selects an option (A=0, B=1, C=2, etc.)
+      const optionIndex = getAnswerIndexForKey(e);
+      if (optionIndex !== null) {
         const currentShuffled = shuffledOptions[state.currentQuestion];
         if (currentShuffled && optionIndex < currentShuffled.shuffled.length) {
           const originalIndex = currentShuffled.mapping[optionIndex];
           handleAnswer(originalIndex);
         }
+        return;
       }
       if (e.key === "ArrowRight") {
         handleNext();
@@ -121,7 +117,8 @@ export default function ExamTest({
 
     window.addEventListener("keydown", handleKeyPress);
     return () => window.removeEventListener("keydown", handleKeyPress);
-  }, [state, shuffledOptions]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.currentQuestion, shuffledOptions]);
 
   const current = state.questions[state.currentQuestion];
   const minutes = Math.floor(state.timeRemaining / 60);
@@ -129,22 +126,25 @@ export default function ExamTest({
   const selectedAnswer = state.answers[state.currentQuestion];
 
   const handleAnswer = (optionIndex: number) => {
-    setState({
-      ...state,
-      answers: { ...state.answers, [state.currentQuestion]: optionIndex },
-    });
+    setState((prev) =>
+      prev.isActive
+        ? { ...prev, answers: { ...prev.answers, [prev.currentQuestion]: optionIndex } }
+        : prev
+    );
   };
 
   const handleNext = () => {
-    if (state.currentQuestion < state.questions.length - 1) {
-      setState({ ...state, currentQuestion: state.currentQuestion + 1 });
-    }
+    setState((prev) =>
+      prev.currentQuestion < prev.questions.length - 1
+        ? { ...prev, currentQuestion: prev.currentQuestion + 1 }
+        : prev
+    );
   };
 
   const handlePrevious = () => {
-    if (state.currentQuestion > 0) {
-      setState({ ...state, currentQuestion: state.currentQuestion - 1 });
-    }
+    setState((prev) =>
+      prev.currentQuestion > 0 ? { ...prev, currentQuestion: prev.currentQuestion - 1 } : prev
+    );
   };
 
   const handleSkip = () => {
@@ -152,33 +152,30 @@ export default function ExamTest({
   };
 
   const handleSubmit = () => {
+    if (hasCompletedRef.current) return;
+    hasCompletedRef.current = true;
     sessionStorage.setItem("examState", JSON.stringify(state));
     localStorage.removeItem("examState");
     onComplete();
   };
 
+  // Confirmed in the "Leave Exam?" dialog: leave without results.
   const handleExitExam = () => {
-    if (
-      confirm(
-        "Are you sure you want to leave the exam? Your progress will be lost."
-      )
-    ) {
-      localStorage.removeItem("examState");
-      onComplete();
-    }
+    hasCompletedRef.current = true;
+    localStorage.removeItem("examState");
+    setShowExitConfirm(false);
+    onExit();
   };
 
   if (!current) {
     return (
       <div
         className={`min-h-screen flex items-center justify-center ${
-          darkMode
-            ? "bg-gradient-to-br from-slate-900 to-slate-800"
-            : "bg-gradient-to-br from-blue-50 to-indigo-50"
+          "bg-background"
         }`}
       >
-        <p className={darkMode ? "text-slate-100" : "text-gray-900"}>
-          Loading exam...
+        <p className={"text-foreground"}>
+          {t("exam.loading")}
         </p>
       </div>
     );
@@ -186,38 +183,36 @@ export default function ExamTest({
 
   return (
     <div
-      className={`fixed inset-0 overflow-y-auto transition-colors duration-300 ${
-        darkMode
-          ? "bg-gradient-to-br from-slate-900 to-slate-800"
-          : "bg-gradient-to-br from-blue-50 to-indigo-50"
+      className={`fixed inset-0 z-40 overflow-y-auto transition-colors duration-300 ${
+        "bg-background"
       }`}
     >
       <div className="p-4 py-8">
         <div className="max-w-4xl mx-auto">
           {showTimeWarning && (
             <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-              <Card className={darkMode ? "bg-slate-800 border-slate-700" : ""}>
+              <Card className={""}>
                 <CardContent className="pt-6">
                   <div className="text-center">
                     <h3
                       className={`text-2xl font-bold mb-4 ${
-                        darkMode ? "text-orange-400" : "text-orange-600"
+                        "text-orange-600 dark:text-orange-400"
                       }`}
                     >
-                      Time Warning
+                      {t("exam.timeWarningTitle")}
                     </h3>
                     <p
                       className={
-                        darkMode ? "text-slate-100 mb-6" : "text-gray-700 mb-6"
+                        "text-gray-700 mb-6 dark:text-slate-100 dark:mb-6"
                       }
                     >
-                      You have only 5 minutes remaining!
+                      {t("exam.timeWarningBody")}
                     </p>
                     <Button
                       onClick={() => setShowTimeWarning(false)}
                       className="w-full bg-orange-600 hover:bg-orange-700"
                     >
-                      Continue Exam
+                      {t("exam.continueExam")}
                     </Button>
                   </div>
                 </CardContent>
@@ -227,40 +222,38 @@ export default function ExamTest({
 
           {showExitConfirm && (
             <div className="fixed inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center z-50">
-              <Card className={darkMode ? "bg-slate-800 border-slate-700" : ""}>
+              <Card className={""}>
                 <CardContent className="pt-6">
                   <div className="text-center">
                     <h3
                       className={`text-2xl font-bold mb-4 ${
-                        darkMode ? "text-red-400" : "text-red-600"
+                        "text-red-600 dark:text-red-400"
                       }`}
                     >
-                      Leave Exam?
+                      {t("exam.leaveTitle")}
                     </h3>
                     <p
                       className={
-                        darkMode ? "text-slate-100 mb-6" : "text-gray-700 mb-6"
+                        "text-gray-700 mb-6 dark:text-slate-100 dark:mb-6"
                       }
                     >
-                      Are you sure? Your progress will be lost.
+                      {t("exam.leaveBody")}
                     </p>
                     <div className="flex gap-3">
                       <Button
                         variant="outline"
                         onClick={() => setShowExitConfirm(false)}
                         className={`flex-1 ${
-                          darkMode
-                            ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                            : "bg-transparent"
+                          ""
                         }`}
                       >
-                        Continue
+                        {t("common.continue")}
                       </Button>
                       <Button
                         onClick={handleExitExam}
                         className="flex-1 bg-red-600 hover:bg-red-700"
                       >
-                        Leave
+                        {t("exam.leave")}
                       </Button>
                     </div>
                   </div>
@@ -273,19 +266,17 @@ export default function ExamTest({
           <div className="flex justify-between items-center mb-6 flex-wrap gap-2">
             <h1
               className={`text-2xl font-bold ${
-                darkMode ? "text-white" : "text-gray-900"
+                "text-foreground"
               }`}
             >
-              Exam in Progress
+              {t("exam.inProgress")}
             </h1>
             <div className="flex items-center gap-2 flex-wrap">
               <div
                 className={`text-3xl font-bold font-mono ${
                   state.timeRemaining <= 300
                     ? "text-red-600"
-                    : darkMode
-                    ? "text-white"
-                    : "text-gray-900"
+                    : "text-foreground"
                 }`}
               >
                 {String(minutes).padStart(2, "0")}:
@@ -296,14 +287,14 @@ export default function ExamTest({
                 onClick={() => setShowExitConfirm(true)}
                 className="text-red-600"
               >
-                Exit
+                {t("exam.exit")}
               </Button>
             </div>
           </div>
 
           {/* Question Navigation Bar */}
           <Card
-            className={darkMode ? "bg-slate-800 border-slate-700 mb-6" : "mb-6"}
+            className={"mb-6"}
           >
             <CardContent className="pt-4 pb-2">
               <div className="flex gap-2 flex-wrap">
@@ -311,18 +302,19 @@ export default function ExamTest({
                   <button
                     key={index}
                     onClick={() =>
-                      setState({ ...state, currentQuestion: index })
+                      setState((prev) => ({ ...prev, currentQuestion: index }))
                     }
+                    aria-label={t(
+                      state.answers[index] !== undefined ? "exam.questionNavAnswered" : "exam.questionNav",
+                      { number: index + 1 }
+                    )}
+                    aria-current={index === state.currentQuestion ? "step" : undefined}
                     className={`w-10 h-10 rounded text-sm font-semibold transition-colors ${
                       index === state.currentQuestion
                         ? "bg-blue-600 text-white"
                         : state.answers[index] !== undefined
-                        ? darkMode
-                          ? "bg-green-900 text-green-100 border-2 border-green-700"
-                          : "bg-green-100 text-green-800 border-2 border-green-300"
-                        : darkMode
-                        ? "bg-slate-700 text-slate-300"
-                        : "bg-gray-200 text-gray-700"
+                        ? "bg-green-100 text-green-800 border-2 border-green-300 dark:bg-green-900 dark:text-green-100 dark:border-2 dark:border-green-700"
+                        : "bg-secondary text-muted-foreground"
                     }`}
                   >
                     {index + 1}
@@ -334,23 +326,26 @@ export default function ExamTest({
 
           {/* Question Card */}
           <Card
-            className={darkMode ? "bg-slate-800 border-slate-700 mb-6" : "mb-6"}
+            className={"mb-6"}
           >
             <CardContent className="pt-6 space-y-4">
               <div className="flex justify-between items-start">
                 <h2
                   className={`text-lg font-semibold flex-1 ${
-                    darkMode ? "text-slate-100" : "text-gray-900"
+                    "text-foreground"
                   }`}
                 >
-                  {current.q}
+                  <SafeHtml html={current.q} />
                 </h2>
                 <span
                   className={`ml-4 text-sm font-semibold ${
-                    darkMode ? "text-slate-400" : "text-gray-600"
+                    "text-muted-foreground"
                   }`}
                 >
-                  Q{state.currentQuestion + 1}/{state.questions.length}
+                  {t("exam.counter", {
+                    current: state.currentQuestion + 1,
+                    total: state.questions.length,
+                  })}
                 </span>
               </div>
 
@@ -369,39 +364,33 @@ export default function ExamTest({
                         className={`w-full p-4 text-left border-2 rounded-lg transition-colors ${
                           selectedAnswer === originalIndex
                             ? `border-blue-500 ${
-                                darkMode ? "bg-slate-700" : "bg-blue-50"
+                                "bg-blue-50 dark:bg-slate-700"
                               }`
                             : `${
-                                darkMode
-                                  ? "bg-slate-700 border-slate-600 hover:bg-slate-600"
-                                  : "bg-white border-gray-300 hover:bg-gray-50"
+                                "bg-card border-border hover:bg-accent"
                               }`
                         }`}
                       >
                         <div className="flex items-start gap-3">
                           <span
                             className={`flex-shrink-0 text-sm font-semibold px-2.5 py-1 rounded mt-0.5 ${
-                              darkMode
-                                ? "bg-slate-600 text-slate-300"
-                                : "bg-gray-200 text-gray-700"
+                              "bg-secondary text-muted-foreground"
                             }`}
                           >
                             {letterLabel}
                           </span>
                           <span
                             className={`flex-1 break-words ${
-                              darkMode ? "text-slate-100" : "text-gray-900"
+                              "text-foreground"
                             }`}
                           >
-                            {option}
+                            <SafeHtml html={option} />
                           </span>
                           <div
                             className={`flex-shrink-0 w-6 h-6 rounded-full border-2 flex items-center justify-center mt-0.5 ${
                               selectedAnswer === originalIndex
                                 ? "bg-blue-500 border-blue-500"
-                                : darkMode
-                                ? "border-slate-500"
-                                : "border-gray-300"
+                                : "border-gray-300 dark:border-slate-500"
                             }`}
                           >
                             {selectedAnswer === originalIndex && (
@@ -422,23 +411,19 @@ export default function ExamTest({
                   onClick={handlePrevious}
                   disabled={state.currentQuestion === 0}
                   className={`flex-1 ${
-                    darkMode
-                      ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                      : "bg-transparent"
+                    ""
                   }`}
                 >
-                  Previous
+                  {t("common.previous")}
                 </Button>
                 <Button
                   variant="outline"
                   onClick={handleSkip}
                   className={`flex-1 ${
-                    darkMode
-                      ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                      : "bg-transparent"
+                    ""
                   }`}
                 >
-                  Skip
+                  {t("exam.skip")}
                 </Button>
                 <Button
                   onClick={handleNext}
@@ -447,14 +432,14 @@ export default function ExamTest({
                   }
                   className="flex-1 bg-blue-600 hover:bg-blue-700"
                 >
-                  Next
+                  {t("common.next")}
                 </Button>
                 {state.currentQuestion === state.questions.length - 1 && (
                   <Button
                     onClick={handleSubmit}
                     className="flex-1 bg-green-600 hover:bg-green-700"
                   >
-                    Submit Exam
+                    {t("exam.submit")}
                   </Button>
                 )}
               </div>
@@ -463,25 +448,27 @@ export default function ExamTest({
 
           <div
             className={`text-center text-sm ${
-              darkMode ? "text-slate-400" : "text-gray-600"
+              "text-muted-foreground"
             }`}
           >
-            Answered: {Object.keys(state.answers).length} /{" "}
-            {state.questions.length}
+            {t("exam.answered", {
+              answered: Object.keys(state.answers).length,
+              total: state.questions.length,
+            })}
             <p
               className={`text-xs mt-2 ${
-                darkMode ? "text-slate-500" : "text-gray-500"
+                "text-gray-500 dark:text-slate-500"
               }`}
             >
-              Keyboard: A-Z to select | ← → to navigate
+              {t("exam.keyboardHint")}
             </p>
             <p
               className={`text-md ${
-                darkMode ? "text-slate-500" : "text-gray-500"
+                "text-gray-500 dark:text-slate-500"
               }`}
             >
               {" "}
-              GOODLUCK!!!!!
+              {t("exam.goodLuck")}
             </p>
           </div>
         </div>

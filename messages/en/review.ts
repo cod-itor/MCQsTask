@@ -1,0 +1,22 @@
+/** "Review my mistakes" (spaced repetition). */
+export const review = {
+  "review.title": "Review mistakes",
+  "review.navLabel": "Review mistakes",
+  "review.dueAria": "{count} question due|{count} questions due",
+  "review.start": "Review {count} due question|Review {count} due questions",
+  "review.counter": "{current} / {total}",
+  "review.options": "Answer options",
+  "review.correct": "Correct!",
+  "review.correctHint": "You'll see this question again later, after a longer gap.",
+  "review.incorrect": "Not quite",
+  "review.incorrectHint": "This question comes back again soon.",
+  "review.endSession": "End session",
+  "review.finish": "Finish",
+  "review.gradeFailed": "Couldn't save this answer. Check your connection.",
+  "review.done.title": "Review done",
+  "review.done.body": "You got {correct} of {total} right.",
+  "review.done.more": "Check for more",
+  "review.empty.title": "Nothing to review",
+  "review.empty.body": "Questions you answer wrong in practice or exams show up here when they're due.",
+  "review.empty.practice": "Go to practice",
+} satisfies Record<string, string>

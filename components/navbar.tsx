@@ -1,20 +1,13 @@
 "use client";
-import { Button } from "@/components/ui/button";
-import { useSubjects } from "@/lib/subject-context";
-import { Moon, Sun, Menu, Download, LogOut } from "lucide-react";
-import { useState, useEffect } from "react";
+
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { motion, useScroll, useMotionValueEvent } from "framer-motion";
-import CreateSubjectModal from "./create-subject-modal";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { useFormStatus } from "react-dom";
+import { LogOut, Menu, Moon, Sun } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Logo } from "@/components/brand/logo";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -22,275 +15,214 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { logout } from "@/app/(Auth)/login/actions";
+import { logout } from "@/lib/actions/auth";
+import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/translate";
+import { LanguageMenu } from "@/components/language-switcher";
+import { clearOfflineSets } from "@/lib/offline/store";
 
 interface NavbarProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onOpenMobileSidebar?: () => void;
   onCreateSubject?: () => void;
-  currentPage?: "home" | "mcqs" | "about";
+  currentPage?: NavPage;
   isLoggedIn?: boolean;
+}
+
+export type NavPage = "home" | "mcqs" | "progress" | "review" | "about";
+
+const NAV_LINKS: { href: string; label: MessageKey; page: NavPage; signedInOnly?: boolean }[] = [
+  { href: "/home", label: "nav.home", page: "home" },
+  { href: "/mcqs", label: "nav.mcqs", page: "mcqs" },
+  { href: "/progress", label: "nav.progress", page: "progress", signedInOnly: true },
+  { href: "/review", label: "nav.review", page: "review", signedInOnly: true },
+  { href: "/about", label: "nav.about", page: "about" },
+];
+
+/** Submit button for the logout form: shows progress while the server signs out. */
+function LogoutSubmit() {
+  const { pending } = useFormStatus();
+  const t = useT();
+  return (
+    <Button
+      type="submit"
+      variant="destructive"
+      className="w-full sm:w-auto"
+      pending={pending}
+      pendingText={t("nav.loggingOut")}
+    >
+      {t("nav.logOut")}
+    </Button>
+  );
 }
 
 export default function Navbar({
   darkMode,
   onToggleDarkMode,
   onOpenMobileSidebar,
-  onCreateSubject,
   currentPage = "home",
   isLoggedIn = false,
 }: NavbarProps) {
-  const { subjects } = useSubjects();
-  const hasSubjects = subjects.length > 0;
-  const [showCreateModal, setShowCreateModal] = useState(false);
+  const t = useT();
+  const links = NAV_LINKS.filter((link) => isLoggedIn || !link.signedInOnly);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  const [isScrolledDown, setIsScrolledDown] = useState(false);
+  const [isHidden, setIsHidden] = useState(false);
+  const lastScrollY = useRef(0);
 
-  const { scrollY } = useScroll();
+  // On phones, slide the top bar away while scrolling down and back when scrolling up
+  // (transform only, so it never causes layout work).
+  useEffect(() => {
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (window.innerWidth >= 768) {
+        setIsHidden(false);
+      } else if (y > lastScrollY.current && y > 50) {
+        setIsHidden(true);
+      } else if (y < lastScrollY.current) {
+        setIsHidden(false);
+      }
+      lastScrollY.current = y;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
-  useMotionValueEvent(scrollY, "change", (latest) => {
-    if (typeof window !== "undefined" && window.innerWidth >= 768) {
-      setIsScrolledDown(false);
-      return;
-    }
-    const previous = scrollY.getPrevious() || 0;
-    if (latest > previous && latest > 50) {
-      setIsScrolledDown(true);
-    } else if (latest < previous) {
-      setIsScrolledDown(false);
-    }
-  });
-
-  const handleCreateClick = () => {
-    if (onCreateSubject) {
-      onCreateSubject();
-    } else {
-      setShowCreateModal(true);
-    }
-  };
-
-  const handleCloseModal = () => {
-    setShowCreateModal(false);
-  };
-
-  const getNavButtonClass = (page: "home" | "mcqs" | "about") => {
-    const isActive = currentPage === page;
-    return `px-6 py-2.5 rounded-full text-sm font-medium transition-all ${isActive
-        ? darkMode
-          ? "bg-slate-800 text-white"
-          : "bg-gray-100 text-gray-900"
-        : darkMode
-          ? "text-gray-400 hover:text-white hover:bg-slate-800/50"
-          : "text-gray-600 hover:text-gray-900 hover:bg-gray-50"
-      }`;
-  };
+  const themeLabel = darkMode ? t("nav.lightMode") : t("nav.darkMode");
+  const ThemeIcon = darkMode ? Sun : Moon;
 
   return (
     <>
       <nav
-        className={`fixed top-0 left-0 right-0 z-50 ${darkMode ? "bg-slate-900" : "bg-white"} shadow-sm transition-colors duration-300`}
+        aria-label={t("nav.main")}
+        className={cn(
+          // "app-navbar": hidden in exam mode (see globals.css).
+          "app-navbar fixed inset-x-0 top-0 z-50 border-b bg-background transition-transform duration-200 ease-out motion-reduce:transition-none md:bg-background/80 md:backdrop-blur-md",
+          isHidden && "-translate-y-20 md:translate-y-0"
+        )}
       >
-        <motion.div 
-          initial={false}
-          animate={{ 
-            height: isScrolledDown ? 0 : 80,
-            opacity: isScrolledDown ? 0 : 1,
-            marginBottom: isScrolledDown ? -1 : 0 // prevent layout gap
-          }}
-          transition={{ duration: 0.3, ease: "easeInOut" }}
-          className="px-4 md:px-6 flex items-center justify-between max-w-7xl mx-auto overflow-hidden"
-        >
-          {/* Left: App Name */}
-          <div className="flex items-center gap-2">
-            <Link
-              href="/home"
-              className={`font-bold text-xl ${darkMode ? "text-white" : "text-gray-900"
-                } hover:opacity-80 transition-opacity`}
-            >
-              DITOR<sup className="text-sm text-gray-400">v2.2</sup>
-            </Link>
-          </div>
-
-          {/* Center: Navigation Pills - Desktop */}
-          <div
-            className={`hidden md:flex items-center gap-2 px-3 py-2 rounded-full ${darkMode ? "bg-slate-800/50" : "bg-gray-50"
-              }`}
+        <div className="mx-auto flex h-20 max-w-7xl items-center justify-between gap-3 px-4 md:px-6">
+          {/* Left: brand */}
+          <Link
+            href="/home"
+            aria-label={t("nav.brandHome")}
+            className="rounded-lg p-1 text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
-            <Link
-              href="/home"
-              prefetch={true}
-              className={getNavButtonClass("home")}
-            >
-              Home
-            </Link>
-            <Link
-              href="/mcqs"
-              prefetch={true}
-              className={getNavButtonClass("mcqs")}
-            >
-              MCQs
-            </Link>
-            <Link
-              href="/about"
-              prefetch={true}
-              className={getNavButtonClass("about")}
-            >
-              About Us
-            </Link>
+            <Logo />
+          </Link>
+
+          {/* Center: navigation (desktop) */}
+          <div className="hidden items-center gap-1 rounded-full border bg-muted/60 p-1 md:flex">
+            {links.map((link) => {
+              const active = currentPage === link.page;
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "rounded-full px-4 py-2 lg:px-5 text-sm font-medium transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    active
+                      ? "bg-background text-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  {t(link.label)}
+                </Link>
+              );
+            })}
           </div>
 
-          {/* Right: Actions */}
-          <div className="flex items-center gap-2">
-            {/* Dark Mode Toggle - Desktop */}
+          {/* Right: actions */}
+          <div className="flex items-center gap-1 sm:gap-2">
             <Button
               variant="ghost"
-              size="sm"
+              size="icon"
               onClick={onToggleDarkMode}
-              className={`rounded-full w-10 h-10 p-0 hidden md:flex items-center justify-center ${darkMode ? "hover:bg-slate-800" : "hover:bg-gray-100"
-                }`}
+              aria-label={themeLabel}
+              title={themeLabel}
+              className="size-11 rounded-full md:size-10"
             >
-              {darkMode ? (
-                <Sun className="w-4 h-4" />
-              ) : (
-                <Moon className="w-4 h-4" />
-              )}
+              <ThemeIcon className="size-5 md:size-4" aria-hidden="true" />
             </Button>
 
-            {/* Auth Actions */}
+            <LanguageMenu />
+
             {isLoggedIn ? (
               <Button
                 variant="ghost"
-                size="sm"
+                size="icon"
                 onClick={() => setShowLogoutModal(true)}
-                className={`rounded-full w-10 h-10 p-0 flex items-center justify-center text-red-500 hover:text-red-600 ${darkMode ? "hover:bg-slate-800" : "hover:bg-gray-100"
-                  }`}
+                aria-label={t("nav.logOut")}
+                title={t("nav.logOut")}
+                className="size-11 rounded-full text-red-600 hover:bg-red-500/10 hover:text-red-700 md:size-10 dark:text-red-400 dark:hover:text-red-300"
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut className="size-5 md:size-4" aria-hidden="true" />
               </Button>
             ) : (
-              <div className="flex items-center gap-2">
-                <Link href="/login">
-                  <Button variant="ghost" size="sm" className={`rounded-full ${darkMode ? "text-slate-300 hover:text-white" : "text-gray-600"}`}>
-                    Log in
-                  </Button>
-                </Link>
-                <Link href="/register">
-                  <Button size="sm" className="rounded-full bg-blue-600 hover:bg-blue-700 text-white">
-                    Register
-                  </Button>
-                </Link>
+              <div className="flex items-center gap-1 sm:gap-2">
+                <Button asChild variant="ghost" className="h-11 rounded-full px-3 md:h-9 md:px-4">
+                  <Link href="/login">{t("nav.logIn")}</Link>
+                </Button>
+                {/* Very small phones: the landing page has its own big sign-up button. */}
+                <Button asChild className="hidden h-11 rounded-full px-4 min-[400px]:inline-flex md:h-9">
+                  <Link href="/register">{t("nav.getStarted")}</Link>
+                </Button>
               </div>
             )}
 
-            {/* Dark Mode Toggle - Mobile */}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onToggleDarkMode}
-              className={`md:hidden rounded-full w-10 h-10 p-0 flex items-center justify-center ${darkMode ? "hover:bg-slate-800" : "hover:bg-gray-100"
-                }`}
-            >
-              {darkMode ? (
-                <Sun className="w-4 h-4" />
-              ) : (
-                <Moon className="w-4 h-4" />
-              )}
-            </Button>
-
-            {/* Mobile Menu */}
             {isLoggedIn && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="icon"
                 onClick={onOpenMobileSidebar}
-                className={`md:hidden rounded-full w-10 h-10 p-0 ${darkMode ? "hover:bg-slate-800" : "hover:bg-gray-100"
-                  }`}
+                aria-label={t("nav.openSubjects")}
+                className="size-11 rounded-full md:hidden"
               >
-                <Menu className="w-5 h-5" />
+                <Menu className="size-5" aria-hidden="true" />
               </Button>
             )}
           </div>
-        </motion.div>
+        </div>
 
-        {/* Mobile Navigation - Bottom Pills */}
-        <div
-          className={`md:hidden border-t ${darkMode ? "border-slate-800" : "border-gray-200"
-            }`}
-        >
-          <div
-            className={`flex items-center justify-center gap-2 px-4 py-3 ${darkMode ? "bg-slate-900" : "bg-white"
-              }`}
-          >
-            <Link
-              href="/home"
-              prefetch={true}
-              className={`flex-1 max-w-[120px] py-2 rounded-full text-sm font-medium transition-all text-center ${currentPage === "home"
-                  ? darkMode
-                    ? "bg-slate-800 text-white"
-                    : "bg-gray-100 text-gray-900"
-                  : darkMode
-                    ? "text-gray-400 hover:text-white hover:bg-slate-800/50"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-50"
-                }`}
-            >
-              Home
-            </Link>
-            <Link
-              href="/mcqs"
-              prefetch={true}
-              className={`flex-1 max-w-[120px] py-2 rounded-full text-sm font-medium transition-all text-center ${currentPage === "mcqs"
-                  ? darkMode
-                    ? "bg-slate-800 text-white"
-                    : "bg-gray-100 text-gray-900"
-                  : darkMode
-                    ? "text-gray-400 hover:text-white hover:bg-slate-800/50"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-50"
-                }`}
-            >
-              MCQs
-            </Link>
-            <Link
-              href="/about"
-              prefetch={true}
-              className={`flex-1 max-w-[120px] py-2 rounded-full text-sm font-medium transition-all text-center ${currentPage === "about"
-                  ? darkMode
-                    ? "bg-slate-800 text-white"
-                    : "bg-gray-100 text-gray-900"
-                  : darkMode
-                    ? "text-gray-400 hover:text-white hover:bg-slate-800/50"
-                    : "text-gray-600 hover:text-gray-900 hover:bg-gray-50"
-                }`}
-            >
-              About
-            </Link>
+        {/* Mobile navigation */}
+        <div className="border-t bg-background md:hidden">
+          <div className="mx-auto flex max-w-md items-center justify-center gap-1 px-2 py-2 min-[400px]:px-4">
+            {links.map((link) => {
+              const active = currentPage === link.page;
+              return (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "flex h-11 min-w-0 flex-1 items-center justify-center rounded-full px-1 text-center text-[13px] leading-tight font-medium min-[400px]:text-sm transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    active ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <span className="truncate">{t(link.label)}</span>
+                </Link>
+              );
+            })}
           </div>
         </div>
       </nav>
 
-      {/* Mobile-only spacer for bottom navigation */}
-      <div className="h-16 md:hidden"></div>
-
-      {showCreateModal && (
-        <CreateSubjectModal onClose={handleCloseModal} darkMode={darkMode} />
-      )}
+      {/* Mobile-only spacer for the second navigation row */}
+      <div className="app-navbar-spacer h-16 md:hidden"></div>
 
       <AlertDialog open={showLogoutModal} onOpenChange={setShowLogoutModal}>
-        <AlertDialogContent className={darkMode ? "bg-slate-900 border-slate-800 text-white" : ""}>
+        <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Are you sure you want to log out?</AlertDialogTitle>
-            <AlertDialogDescription className={darkMode ? "text-slate-400" : ""}>
-              You will need to sign in again to access your subjects and MCQs.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{t("nav.logOutTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("nav.logOutDescription")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className={darkMode ? "bg-slate-800 text-white border-slate-700 hover:bg-slate-700" : ""}>
-              Cancel
-            </AlertDialogCancel>
-            <form action={logout}>
-              <AlertDialogAction type="submit" className="bg-red-600 hover:bg-red-700 text-white w-full sm:w-auto">
-                Log out
-              </AlertDialogAction>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            {/* Saved offline copies belong to this account: remove them on log out. */}
+            <form action={logout} onSubmit={() => void clearOfflineSets()}>
+              <LogoutSubmit />
             </form>
           </AlertDialogFooter>
         </AlertDialogContent>

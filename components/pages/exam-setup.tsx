@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSubjects } from "@/lib/subject-context";
+import { useT } from "@/lib/i18n/client";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -26,6 +27,7 @@ export default function ExamSetup({
   darkMode,
   onOpenMobileSidebar,
 }: ExamSetupProps) {
+  const t = useT();
   const { activeSubjectId, activeMcqSetId, getMcqSet, subjects } = useSubjects();
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
   const currentSet = getMcqSet(activeSubjectId, activeMcqSetId);
@@ -41,6 +43,17 @@ export default function ExamSetup({
 
   const [showDurationOptions, setShowDurationOptions] = useState(false);
 
+  // The selected file can arrive after the first render (it is restored after a
+  // refresh): fill in the default question count once it does.
+  useEffect(() => {
+    if (numQuestions === 0 || numQuestions > totalQuestions) {
+      const next = Math.min(10, totalQuestions);
+      setNumQuestions(next);
+      setQuestionInput(String(next));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [totalQuestions]);
+
   const handleStart = () => {
     if (duration > 0 && numQuestions > 0 && numQuestions <= totalQuestions) {
       onStart(duration, numQuestions);
@@ -49,20 +62,18 @@ export default function ExamSetup({
 
   return (
     <div
-      className={`min-h-screen flex items-center justify-center p-4 transition-colors duration-300 ${
-        darkMode
-          ? "bg-gradient-to-br from-slate-900 to-slate-800"
-          : "bg-gradient-to-br from-blue-50 to-indigo-50"
+      className={`min-h-screen flex items-center justify-center p-4 pt-24 transition-colors duration-300 ${
+        "bg-background"
       }`}
     >
       <div className="w-full max-w-md">
-        <Card className={darkMode ? "bg-slate-800 border-slate-700" : ""}>
+        <Card className={""}>
           <CardHeader className={"text-center"}>
-            <CardTitle className={`text-3xl ${darkMode ? "text-white" : ""}`}>
-              Exam Setup
+            <CardTitle className={`text-3xl ${"dark:text-white"}`}>
+              {t("examSetup.title")}
             </CardTitle>
-            <CardDescription className={darkMode ? "text-slate-400" : ""}>
-              {currentSubject?.name ? `${currentSubject.name} > ${currentSet?.name || 'Set'}` : "Configure your exam"}
+            <CardDescription className={"dark:text-slate-400"}>
+              {currentSubject?.name ? `${currentSubject.name} > ${currentSet?.name || t("examSetup.setFallback")}` : t("examSetup.configure")}
             </CardDescription>
           </CardHeader>
 
@@ -70,25 +81,23 @@ export default function ExamSetup({
             {/* Subject Info */}
             <div
               className={`p-3 rounded-lg ${
-                darkMode
-                  ? "bg-slate-700 border border-slate-600"
-                  : "bg-blue-50 border border-blue-200"
+                "bg-blue-50 border border-blue-200 dark:bg-slate-700 dark:border dark:border-slate-600"
               }`}
             >
               <p
                 className={`text-sm ${
-                  darkMode ? "text-slate-100" : "text-gray-900"
+                  "text-foreground"
                 }`}
               >
-                <strong>Subject:</strong>{" "}
-                {currentSubject?.name || "No subject selected"}
+                <strong>{t("examSetup.subjectLabel")}</strong>{" "}
+                {currentSubject?.name || t("examSetup.noSubject")}
               </p>
               <p
                 className={`text-xs ${
-                  darkMode ? "text-slate-400" : "text-gray-600"
+                  "text-muted-foreground"
                 }`}
               >
-                Available: {totalQuestions} questions
+                {t("examSetup.available", { count: totalQuestions })}
               </p>
             </div>
 
@@ -96,25 +105,23 @@ export default function ExamSetup({
             <div>
               <label
                 className={`block text-sm font-semibold mb-2 ${
-                  darkMode ? "text-slate-100" : "text-gray-900"
+                  "text-foreground"
                 }`}
               >
-                Exam Duration:
+                {t("examSetup.duration")}
                 <button
                   type="button"
                   onClick={() => setShowDurationOptions((v) => !v)}
                   className="ml-2 text-blue-600 font-semibold hover:underline"
                 >
-                  {duration} minutes
+                  {t("examSetup.minutes", { count: duration })}
                 </button>
               </label>
 
               {showDurationOptions && (
                 <div
                   className={`mb-3 grid grid-cols-3 gap-2 rounded-lg p-3 border text-sm ${
-                    darkMode
-                      ? "bg-slate-800 border-slate-600"
-                      : "bg-white border-gray-200"
+                    "bg-white border-gray-200 dark:bg-slate-800 dark:border-slate-600"
                   }`}
                 >
                   {DURATION_OPTIONS.map((time) => (
@@ -127,12 +134,10 @@ export default function ExamSetup({
                       className={`rounded-md px-2 py-1 font-medium transition ${
                         duration === time
                           ? "bg-blue-600 text-white"
-                          : darkMode
-                          ? "bg-slate-700 text-slate-200 hover:bg-slate-600"
-                          : "bg-gray-100 hover:bg-gray-200"
+                          : "bg-gray-100 hover:bg-gray-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
                       }`}
                     >
-                      {time} min
+                      {t("examSetup.minutesShort", { count: time })}
                     </button>
                   ))}
                 </div>
@@ -150,11 +155,11 @@ export default function ExamSetup({
 
               <div
                 className={`flex justify-between text-xs mt-1 ${
-                  darkMode ? "text-slate-400" : "text-gray-500"
+                  "text-muted-foreground"
                 }`}
               >
-                <span>5 min</span>
-                <span>180 min</span>
+                <span>{t("examSetup.minutesShort", { count: 5 })}</span>
+                <span>{t("examSetup.minutesShort", { count: 180 })}</span>
               </div>
             </div>
 
@@ -162,10 +167,10 @@ export default function ExamSetup({
             <div>
               <label
                 className={`block text-sm font-semibold mb-2 ${
-                  darkMode ? "text-slate-100" : "text-gray-900"
+                  "text-foreground"
                 }`}
               >
-                Number of Questions:
+                {t("examSetup.numQuestions")}
               </label>
 
               <div className="flex items-center gap-3 mb-3">
@@ -190,18 +195,16 @@ export default function ExamSetup({
                     setQuestionInput(String(value));
                   }}
                   className={`w-24 rounded-md border px-3 py-1.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-                    darkMode
-                      ? "bg-slate-800 border-slate-600 text-slate-100"
-                      : "bg-white border-gray-300 text-gray-900"
+                    "bg-white border-gray-300 text-gray-900 dark:bg-slate-800 dark:border-slate-600 dark:text-slate-100"
                   }`}
                 />
 
                 <span
                   className={`text-sm ${
-                    darkMode ? "text-slate-400" : "text-gray-600"
+                    "text-muted-foreground"
                   }`}
                 >
-                  of {totalQuestions}
+                  {t("examSetup.ofTotal", { total: totalQuestions })}
                 </span>
               </div>
             </div>
@@ -209,14 +212,12 @@ export default function ExamSetup({
             {/* Info */}
             <div
               className={`p-4 rounded-lg border text-sm ${
-                darkMode
-                  ? "bg-slate-900 border-slate-600 text-slate-100"
-                  : "bg-blue-50 border-blue-200 text-gray-700"
+                "bg-blue-50 border-blue-200 text-gray-700 dark:bg-slate-900 dark:border-slate-600 dark:text-slate-100"
               }`}
             >
               <p>
-                <strong>Time per question:</strong>{" "}
-                {Math.round((duration * 60) / numQuestions)} seconds
+                <strong>{t("examSetup.timePerQuestion")}</strong>{" "}
+                {t("examSetup.seconds", { count: Math.round((duration * 60) / numQuestions) })}
               </p>
             </div>
 
@@ -226,12 +227,10 @@ export default function ExamSetup({
                 variant="outline"
                 onClick={onBack}
                 className={`flex-1 ${
-                  darkMode
-                    ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                    : "bg-transparent"
+                  ""
                 }`}
               >
-                Back
+                {t("common.back")}
               </Button>
 
               {onOpenMobileSidebar && (
@@ -239,12 +238,10 @@ export default function ExamSetup({
                   variant="outline"
                   onClick={onOpenMobileSidebar}
                   className={
-                    darkMode
-                      ? "bg-slate-700 border-slate-600 text-slate-100 hover:bg-slate-600"
-                      : "bg-transparent"
+                    ""
                   }
                 >
-                  Menu
+                  {t("examSetup.menu")}
                 </Button>
               )}
 
@@ -253,7 +250,7 @@ export default function ExamSetup({
                 disabled={!activeSubjectId || totalQuestions === 0}
                 className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold"
               >
-                Start Exam
+                {t("examSetup.start")}
               </Button>
             </div>
           </CardContent>

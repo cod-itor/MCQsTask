@@ -1,11 +1,21 @@
 "use client";
 
 import type React from "react";
-import { ArrowLeft } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import {
+  ArrowLeft,
+  Braces,
+  FileJson,
+  FolderOpen,
+  LayoutList,
+  ListChecks,
+  Plus,
+  Save,
+  Sparkles,
+  Upload,
+} from "lucide-react";
 import { useSubjects } from "@/lib/subject-context";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AlertDialog,
@@ -13,8 +23,17 @@ import {
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { MCQStructuredEditor } from "./mcq-structured-editor";
 import { MCQJSONEditor } from "./mcq-json-editor";
 import { ImportBehaviorModal } from "./import-behavior-modal";
@@ -25,9 +44,17 @@ import { EditorActionsMenu } from "./editor-actions-menu";
 import { parseJSONFile, exportMCQsToJSON } from "@/lib/mcq-file-handler";
 import { toast } from "sonner";
 import { validateMCQs } from "@/lib/mcq-validation";
-import { Upload, AlertCircle, CheckCircle, FileText, Plus, Loader2 } from "lucide-react";
 import type { MCQ } from "@/lib/types";
-import { motion } from "framer-motion";
+import {
+  areListsEqual,
+  formatErrorList,
+  getPayloadSizeError,
+  multilineToast,
+  useUnsavedChangesWarning,
+} from "@/lib/editor-utils";
+import { truncateName } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import { rich } from "@/lib/i18n/rich";
 
 // Generate unique ID for MCQs using crypto.randomUUID
 const generateUniqueId = () => {
@@ -60,11 +87,12 @@ export function MCQEditorPage({
   onMcqsLoaded,
   darkMode,
   onBack,
-  context = "full",
-  currentQuestionIndex,
 }: MCQEditorPageProps) {
   const { subjects, activeSubjectId, activeMcqSetId, getMcqSet, updateMcqSet, createMcqSet, setActiveMcqSet, mcqSets } =
     useSubjects();
+  const t = useT();
+  /** "1 question", "12 questions" */
+  const countQuestions = (n: number) => t("mcqEditor.questionCount", { count: n });
   const [mcqs, setMcqs] = useState<MCQ[]>([]);
   const [lastValidMcqs, setLastValidMcqs] = useState<MCQ[]>([]);
   const [filteredMcqs, setFilteredMcqs] = useState<MCQ[]>([]);
@@ -75,11 +103,14 @@ export function MCQEditorPage({
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
   const [showAddManual, setShowAddManual] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const currentSubject = subjects.find((s) => s.id === activeSubjectId);
   const currentSet = getMcqSet(activeSubjectId, activeMcqSetId);
-  const hasUnsavedChanges =
-    JSON.stringify(mcqs) !== JSON.stringify(lastValidMcqs);
+  const hasUnsavedChanges = !areListsEqual(mcqs, lastValidMcqs);
+
+  // Warn before a refresh or tab close loses unsaved edits.
+  useUnsavedChangesWarning(hasUnsavedChanges);
 
   // Hide navbar when component mounts
   useEffect(() => {
@@ -109,12 +140,15 @@ export function MCQEditorPage({
     }
   }, [activeSubjectId, activeMcqSetId, mcqSets]);
 
+  // Messages are handled entirely by sonner toasts.
 
-
-  // Messages are now handled entirely by sonner toasts
+  const openFilePicker = () => fileInputRef.current?.click();
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
+    // Reset the input so choosing the same file again still triggers an import.
+    input.value = '';
     if (!file) return;
 
     try {
@@ -122,63 +156,77 @@ export function MCQEditorPage({
       const parsed = JSON.parse(text);
       if (Array.isArray(parsed) && parsed.length > 0) {
         if ("header" in parsed[0] || "content" in parsed[0]) {
-          toast.error("This file is for Reading Passages. Please import it in the Reading editor.");
-          // reset the input so they can upload again if needed
-          e.target.value = '';
+          toast.error(t("mcqEditor.wrongFileReading"));
           return;
         }
         if (("q" in parsed[0] || "word" in parsed[0] || "question" in parsed[0]) && !("opts" in parsed[0] || "options" in parsed[0])) {
-          toast.error("This file is for Flashcard Practice. Please import it in the Listening editor.");
-          e.target.value = '';
+          toast.error(t("mcqEditor.wrongFileListening"));
           return;
         }
       }
-    } catch (err) {
+    } catch {
       // Ignore JSON parse errors here; parseJSONFile will catch and report them
     }
 
-    const result = await parseJSONFile(file);
+    const result = await parseJSONFile(file, t);
     if (result.isValid && result.mcqs) {
       const mcqsWithIds = ensureUniqueIds(result.mcqs);
+      if (mcqs.length === 0) {
+        // Nothing to replace or add to: just add the questions.
+        setMcqs(mcqsWithIds);
+        setFilteredMcqs(mcqsWithIds);
+        toast.success(t("mcqEditor.addedNotSaved", { count: mcqsWithIds.length }));
+        return;
+      }
       setPendingImportMcqs(mcqsWithIds);
       setShowImportBehavior(true);
     } else {
-      const errorDetails = result.errors
-        .map(
+      const errorDetails = formatErrorList(
+        result.errors.map(
           (e) =>
-            `${e.mcqIndex >= 0 ? `MCQ ${e.mcqIndex + 1}` : "File"}: ${
-              e.message
-            }`
-        )
-        .join("\n");
-      toast.error(`Failed to load file:\n${errorDetails}`);
+            e.mcqIndex >= 0
+              ? t("mcqEditor.errorLineQuestion", { number: e.mcqIndex + 1, message: e.message })
+              : t("mcqEditor.errorLineFile", { message: e.message })
+        ),
+        undefined,
+        t
+      );
+      toast.error(t("mcqEditor.importFailed"), { description: errorDetails, ...multilineToast });
     }
   };
 
   const handleImportBehavior = async (behavior: "override" | "add" | "new", newSetName?: string) => {
     if (behavior === "new" && activeSubjectId) {
-      const defaultName = newSetName?.trim() || `New Set`;
-      const newId = await createMcqSet(activeSubjectId, defaultName, pendingImportMcqs);
-      
+      const defaultName = newSetName?.trim() || t("mcqEditor.defaultSetName");
+      const sizeError = getPayloadSizeError(pendingImportMcqs, undefined, t);
+      if (sizeError) {
+        toast.error(sizeError);
+        throw new Error(sizeError);
+      }
+      let newId: string;
+      try {
+        newId = await createMcqSet(activeSubjectId, defaultName, pendingImportMcqs);
+      } catch (error) {
+        toast.error(t("mcqEditor.createFailed", { name: truncateName(defaultName) }));
+        // Let the import dialog stay open so the user can retry.
+        throw error;
+      }
+
       setActiveMcqSet(newId);
-      
+
       setMcqs(pendingImportMcqs);
       setFilteredMcqs(pendingImportMcqs);
-      toast.success(
-        `Successfully created "${defaultName}" with ${pendingImportMcqs.length} MCQs`
-      );
+      toast.success(t("mcqEditor.createdSet", { name: truncateName(defaultName), count: pendingImportMcqs.length }));
     } else if (behavior === "override") {
       setMcqs(pendingImportMcqs);
       setFilteredMcqs(pendingImportMcqs);
-      toast.success(
-        `Successfully loaded ${pendingImportMcqs.length} MCQs (Overridden existing)`
-      );
+      toast.success(t("mcqEditor.importedReplaced", { count: pendingImportMcqs.length }));
     } else {
       const combined = [...mcqs, ...pendingImportMcqs];
       setMcqs(combined);
       setFilteredMcqs(combined);
       toast.success(
-        `Successfully added ${pendingImportMcqs.length} MCQs (${combined.length} total)`
+        t("mcqEditor.importedAdded", { count: pendingImportMcqs.length, total: combined.length })
       );
     }
     setShowImportBehavior(false);
@@ -190,29 +238,48 @@ export function MCQEditorPage({
     const updated = [...mcqs, mcqWithId];
     setMcqs(updated);
     setFilteredMcqs(updated);
-    toast.success("Question added successfully");
+    toast.success(t("mcqEditor.questionAdded"));
     setShowAddManual(false);
   };
 
   const handleClearAll = () => {
+    // Only clears the editor: the saved file changes when the user saves.
+    const previous = mcqs;
     setMcqs([]);
     setFilteredMcqs([]);
-    setLastValidMcqs([]);
-    toast.success(`Deleted all ${mcqs.length} questions`);
+    toast.success(t("mcqEditor.removedAll", { count: previous.length }), {
+      action: {
+        label: t("mcqEditor.undo"),
+        onClick: () => {
+          setMcqs(previous);
+          setFilteredMcqs(previous);
+        },
+      },
+    });
   };
 
   const handleSave = () => {
     if (!activeSubjectId) {
-      toast.error("Please select a subject first");
+      toast.error(t("mcqEditor.selectSubjectFirst"));
       return;
     }
 
-    const validation = validateMCQs(mcqs);
+    const validation = validateMCQs(mcqs, {}, t);
     if (!validation.isValid) {
-      const errorDetails = validation.errors
-        .map((e) => `MCQ ${e.mcqIndex + 1}: ${e.message}`)
-        .join("\n");
-      toast.error(`Validation failed:\n${errorDetails}`);
+      const errorDetails = formatErrorList(
+        validation.errors.map((e) =>
+          t("mcqEditor.errorLineQuestion", { number: e.mcqIndex + 1, message: e.message })
+        ),
+        undefined,
+        t
+      );
+      toast.error(t("mcqEditor.needsFixing"), { description: errorDetails, ...multilineToast });
+      return;
+    }
+
+    const sizeError = getPayloadSizeError(mcqs, undefined, t);
+    if (sizeError) {
+      toast.error(sizeError);
       return;
     }
 
@@ -225,14 +292,18 @@ export function MCQEditorPage({
     try {
       await updateMcqSet(activeSubjectId, activeMcqSetId, mcqs);
       setLastValidMcqs(mcqs);
-      toast.success(`Saved ${mcqs.length} MCQs to "${currentSet?.name || 'Set'}"`);
+      toast.success(
+        currentSet?.name
+          ? t("mcqEditor.savedTo", { count: mcqs.length, name: truncateName(currentSet.name) })
+          : t("mcqEditor.saved", { count: mcqs.length })
+      );
       setShowSaveDialog(false);
 
       setTimeout(() => {
         onMcqsLoaded();
       }, 1500);
-    } catch (error) {
-      toast.error("Failed to save MCQs");
+    } catch {
+      toast.error(t("mcqEditor.saveFailed"));
     } finally {
       setIsSaving(false);
     }
@@ -241,7 +312,7 @@ export function MCQEditorPage({
   const handleRollback = () => {
     setMcqs(lastValidMcqs);
     setFilteredMcqs(lastValidMcqs);
-    toast.success("Reverted to last saved state");
+    toast.success(t("mcqEditor.reverted"));
   };
 
   const handleLoadExample = () => {
@@ -256,13 +327,14 @@ export function MCQEditorPage({
     ];
     setMcqs(example as MCQ[]);
     setFilteredMcqs(example as MCQ[]);
-    toast.success("Example MCQs loaded");
+    toast.success(t("mcqEditor.exampleLoaded"));
   };
 
   const isEmptyState = mcqs.length === 0;
+  const hasFile = Boolean(activeSubjectId && activeMcqSetId);
   const canSave = mcqs.length > 0 && activeSubjectId;
   const canRollback =
-    mcqs.length > 0 && JSON.stringify(mcqs) !== JSON.stringify(lastValidMcqs);
+    mcqs.length > 0 && hasUnsavedChanges;
 
   const handleBack = () => {
     if (hasUnsavedChanges) {
@@ -278,358 +350,314 @@ export function MCQEditorPage({
   };
 
   return (
-    <div
-      className={`fixed inset-0 overflow-y-auto transition-colors duration-300 ${
-        darkMode
-          ? "bg-gradient-to-br from-slate-900 to-slate-800"
-          : "bg-gradient-to-br from-blue-50 to-indigo-50"
-      }`}
-    >
-      <div className="p-4">
-        {/* Sticky Header */}
-        <div
-          className={`sticky top-0 z-20 border-b backdrop-blur-sm mb-4 -mx-4 px-4 ${
-            darkMode
-              ? "bg-slate-900/90 border-slate-700"
-              : "bg-white/90 border-gray-200"
-          }`}
-        >
-          <div className="max-w-7xl mx-auto py-4">
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="flex items-center gap-4">
-                {onBack && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleBack}
-                    className="gap-2"
-                  >
-                    <ArrowLeft className="w-4 h-4" />
-                    Back
-                  </Button>
-                )}
-                <div>
-                  <h1
-                    className={`text-2xl font-bold ${
-                      darkMode ? "text-white" : "text-gray-900"
-                    }`}
-                  >
-                    MCQ Editor
-                  </h1>
-                  {currentSubject && currentSet && (
-                    <p
-                      className={`text-sm ${
-                        darkMode ? "text-gray-400" : "text-gray-600"
-                      }`}
-                    >
-                      {currentSubject.name} &gt; {currentSet.name} • {mcqs.length} question
-                      {mcqs.length !== 1 ? "s" : ""}
-                      {hasUnsavedChanges && " • Unsaved changes"}
-                    </p>
-                  )}
-                </div>
-              </div>
+    <div className="fixed inset-0 z-40 overflow-x-hidden overflow-y-auto overscroll-contain bg-background text-foreground">
+      {/* One hidden file input, opened by the "Import" buttons. */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json"
+        onChange={handleFileUpload}
+        className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
+      />
 
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                {!isEmptyState && (
-                  <>
-                    <Button
-                      onClick={handleSave}
-                      disabled={!canSave}
-                      className="bg-blue-600 hover:bg-blue-700 text-white gap-2"
-                    >
-                      <CheckCircle className="w-4 h-4" />
-                      Save Changes
-                    </Button>
-                    <EditorActionsMenu
-                      onExport={() =>
-                        exportMCQsToJSON(
-                          mcqs,
-                          `${currentSubject?.name || "mcqs"}.json`
-                        )
-                      }
-                      onRollback={handleRollback}
-                      onClearAll={handleClearAll}
-                      canRollback={canRollback}
-                      hasMcqs={mcqs.length > 0}
-                      darkMode={darkMode}
-                    />
-                    <HowToImportModal category="mcq" darkMode={darkMode} />
-                  </>
-                )}
-              </div>
+      {/* Sticky header */}
+      <header className="sticky top-0 z-30 border-b bg-background md:bg-background/80 md:backdrop-blur-md">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 md:px-6">
+          {onBack && (
+            <Button variant="ghost" onClick={handleBack} className="-ml-2 h-11 gap-1.5 px-3 md:h-9">
+              <ArrowLeft aria-hidden="true" />
+              {t("common.back")}
+            </Button>
+          )}
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="hidden size-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 text-blue-600 sm:flex dark:text-blue-400"
+            >
+              <ListChecks className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-semibold tracking-tight md:text-xl">{t("mcqEditor.title")}</h1>
+              {currentSubject && currentSet && (
+                <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
+                  <span className="min-w-0 max-w-full truncate">{currentSubject.name}</span>
+                  <span aria-hidden="true">›</span>
+                  <span className="sr-only">, </span>
+                  <span className="min-w-0 max-w-full truncate">{currentSet.name}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="sr-only">, </span>
+                  <span className="whitespace-nowrap">{countQuestions(mcqs.length)}</span>
+                  {hasUnsavedChanges && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="sr-only">, </span>
+                      <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-medium text-warning">
+                        <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
+                        {t("mcqEditor.unsavedChanges")}
+                      </span>
+                    </>
+                  )}
+                </p>
+              )}
             </div>
           </div>
-        </div>
 
-        <div className="max-w-7xl mx-auto">
-          {/* Subject Warning */}
-          {(!activeSubjectId || !activeMcqSetId) && (
-            <div
-              className={`mb-6 p-4 rounded-lg flex items-center gap-3 ${
-                darkMode
-                  ? "bg-yellow-900/30 border border-yellow-700 text-yellow-100"
-                  : "bg-yellow-50 border border-yellow-200 text-yellow-900"
-              }`}
-            >
-              <AlertCircle className="w-5 h-5 flex-shrink-0" />
-              <p className="font-medium">
-                Please select a file from the dashboard to start editing
-              </p>
-            </div>
-          )}
-
-          {/* Empty State / Upload JSON */}
-          {isEmptyState && activeSubjectId && activeMcqSetId && (
-            <motion.div 
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5 }}
-            >
-              <Card
-                className={`border-2 border-dashed ${
-                  darkMode
-                    ? "bg-slate-800/50 border-slate-600"
-                    : "bg-white border-gray-300"
-                }`}
-              >
-                <CardContent className="py-12">
-                  <div className="text-center max-w-md mx-auto">
-                    <FileText
-                      className={`w-16 h-16 mx-auto mb-4 ${
-                        darkMode ? "text-gray-600" : "text-gray-400"
-                      }`}
-                    />
-                    <h2
-                      className={`text-2xl font-bold mb-2 ${
-                        darkMode ? "text-white" : "text-gray-900"
-                      }`}
-                    >
-                      No Questions Yet
-                    </h2>
-                    <p
-                      className={`mb-6 ${
-                        darkMode ? "text-gray-400" : "text-gray-600"
-                      }`}
-                    >
-                      Get started by adding questions to your collection
-                    </p>
-
-                    <div className="flex flex-col sm:flex-row gap-3 justify-center">
-                      <div>
-                        <input
-                          type="file"
-                          accept=".json"
-                          onChange={handleFileUpload}
-                          className="hidden"
-                          id="json-upload-empty"
-                        />
-                        <label htmlFor="json-upload-empty">
-                          <Button
-                            asChild
-                            className="gap-2 w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
-                          >
-                            <span>
-                              <Upload className="w-4 h-4" />
-                              Import JSON File
-                            </span>
-                          </Button>
-                        </label>
-                      </div>
-
-                      <Button
-                        variant="outline"
-                        onClick={() => setShowAddManual(true)}
-                        className="gap-2"
-                      >
-                        <Plus className="w-4 h-4" />
-                        Add Manually
-                      </Button>
-
-                      <Button
-                        variant="outline"
-                        onClick={handleLoadExample}
-                        className="gap-2"
-                      >
-                        Load Example
-                      </Button>
-                      
-                      <HowToImportModal category="mcq" darkMode={darkMode} />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </motion.div>
-          )}
-
-          {/* Main Editor Content */}
+          {/* Actions */}
           {!isEmptyState && (
-            <div className="space-y-6">
-              {/* Toolbar - Search and Quick Actions */}
-              <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
-                <div className="flex-1 w-full">
-                  <SearchMcqs
-                    mcqs={mcqs}
-                    onFilterChange={setFilteredMcqs}
-                    darkMode={darkMode}
-                  />
-                </div>
-                <div className="flex gap-2 w-full sm:w-auto">
-                  <Button
-                    onClick={() => setShowAddManual(true)}
-                    className="gap-2 flex-1 sm:flex-none bg-blue-600 hover:bg-blue-700 text-white"
-                  >
-                    <Plus className="w-4 h-4" />
-                    Add Question
-                  </Button>
-                  <div>
-                    <input
-                      type="file"
-                      accept=".json"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                      id="json-upload"
-                    />
-                    <label htmlFor="json-upload">
-                      <Button
-                        asChild
-                        variant="outline"
-                        className="gap-2 cursor-pointer"
-                      >
-                        <span>
-                          <Upload className="w-4 h-4" />
-                          Import
-                        </span>
-                      </Button>
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              {/* Editor Tabs */}
-              <Tabs
-                value={activeTab}
-                onValueChange={(val) => setActiveTab(val as "guided" | "json")}
-              >
-                <TabsList
-                  className={`grid w-full grid-cols-2 ${
-                    darkMode ? "bg-slate-800" : ""
-                  }`}
-                >
-                  <TabsTrigger value="guided">Visual Editor</TabsTrigger>
-                  <TabsTrigger value="json">JSON Editor</TabsTrigger>
-                </TabsList>
-
-                <TabsContent value="guided" className="space-y-4 mt-6">
-                  <MCQStructuredEditor
-                    mcqs={mcqs}
-                    onChange={setMcqs}
-                    darkMode={darkMode}
-                    displayedMcqs={filteredMcqs}
-                  />
-                </TabsContent>
-
-                <TabsContent value="json" className="mt-6">
-                  <MCQJSONEditor
-                    mcqs={mcqs}
-                    onChange={setMcqs}
-                    darkMode={darkMode}
-                  />
-                </TabsContent>
-              </Tabs>
-            </div>
-          )}
-        </div>
-
-        {/* Modals */}
-        <AlertDialog open={showSaveDialog} onOpenChange={setShowSaveDialog}>
-          <AlertDialogContent
-            className={darkMode ? "bg-slate-800 border-slate-700" : ""}
-          >
-            <AlertDialogTitle>Save MCQs?</AlertDialogTitle>
-            <AlertDialogDescription>
-              You are about to save {mcqs.length} MCQ(s) to "
-              {currentSubject?.name} &gt; {currentSet?.name}
-              ". This will replace the existing MCQs for this file. All
-              active exams and practice sessions will be reset.
-            </AlertDialogDescription>
-            <div className="flex gap-3 justify-end">
-              <AlertDialogCancel
-                disabled={isSaving}
-                className={darkMode ? "bg-slate-700 border-slate-600" : ""}
-              >
-                Cancel
-              </AlertDialogCancel>
+            <div className="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
               <Button
-                onClick={confirmSave}
-                disabled={isSaving}
-                className="bg-blue-600 hover:bg-blue-700 text-white"
+                onClick={handleSave}
+                disabled={!canSave}
+                pending={isSaving}
+                pendingText={t("common.saving")}
+                className="h-11 flex-1 sm:flex-none md:h-9"
               >
-                {isSaving ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    Saving...
-                  </>
-                ) : (
-                  "Save"
-                )}
+                <Save aria-hidden="true" />
+                {t("mcqEditor.saveChanges")}
               </Button>
-            </div>
-          </AlertDialogContent>
-        </AlertDialog>
-
-        <ImportBehaviorModal
-          open={showImportBehavior}
-          onOpenChange={setShowImportBehavior}
-          newMcqs={pendingImportMcqs}
-          existingMcqCount={mcqs.length}
-          onConfirm={handleImportBehavior}
-          darkMode={darkMode}
-        />
-
-        <AlertDialog
-          open={showUnsavedDialog}
-          onOpenChange={setShowUnsavedDialog}
-        >
-          <AlertDialogContent
-            className={darkMode ? "bg-slate-800 border-slate-700" : ""}
-          >
-            <AlertDialogTitle>Unsaved Changes</AlertDialogTitle>
-            <AlertDialogDescription>
-              You have unsaved changes in your MCQs. Are you sure you want to
-              leave?
-            </AlertDialogDescription>
-            <div className="flex gap-3 justify-end">
-              <AlertDialogCancel
-                className={darkMode ? "bg-slate-700 border-slate-600" : ""}
-              >
-                Cancel
-              </AlertDialogCancel>
-              <AlertDialogAction
-                onClick={confirmNavigation}
-                className="bg-red-600 hover:bg-red-700"
-              >
-                Leave Anyway
-              </AlertDialogAction>
-            </div>
-          </AlertDialogContent>
-        </AlertDialog>
-
-        {/* Add Manual Question Dialog */}
-        {showAddManual && (
-          <div className="fixed inset-0 z-50 flex items-start justify-center p-4 bg-black/50 overflow-y-auto">
-            <div className="min-h-full py-40 w-full max-w-2xl">
-              <AddManualQuestion
-                onAdd={handleAddManualQuestion}
-                onClose={() => setShowAddManual(false)}
+              <EditorActionsMenu
+                onExport={() =>
+                  exportMCQsToJSON(
+                    mcqs,
+                    `${currentSubject?.name || "mcqs"}.json`
+                  )
+                }
+                onRollback={handleRollback}
+                onClearAll={handleClearAll}
+                canRollback={canRollback}
+                hasMcqs={mcqs.length > 0}
                 darkMode={darkMode}
               />
+              <HowToImportModal category="mcq" darkMode={darkMode} compact />
             </div>
+          )}
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-5xl px-4 pt-6 pb-16 md:px-6">
+        {/* No file selected */}
+        {!hasFile && (
+          <section
+            aria-labelledby="mcq-no-file-title"
+            className="animate-in fade-in slide-in-from-bottom-2 rounded-2xl border border-dashed bg-card px-6 py-12 text-center duration-300 motion-reduce:animate-none sm:px-10"
+          >
+            <div className="mx-auto flex max-w-md flex-col items-center">
+              <span
+                aria-hidden="true"
+                className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-warning/10 text-warning"
+              >
+                <FolderOpen className="size-7" />
+              </span>
+              <h2 id="mcq-no-file-title" className="text-xl font-semibold tracking-tight">
+                {t("mcqEditor.noFileTitle")}
+              </h2>
+              <p className="mt-2 text-pretty text-sm text-muted-foreground">
+                {t("mcqEditor.noFileBody")}
+              </p>
+              {onBack && (
+                <Button variant="outline" onClick={handleBack} className="mt-6 h-11 md:h-9">
+                  <ArrowLeft aria-hidden="true" />
+                  {t("mcqEditor.backToDashboard")}
+                </Button>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Empty state */}
+        {isEmptyState && hasFile && (
+          <section
+            aria-labelledby="mcq-empty-title"
+            className="animate-in fade-in slide-in-from-bottom-2 rounded-2xl border border-dashed bg-card px-6 py-12 text-center duration-300 motion-reduce:animate-none sm:px-10"
+          >
+            <div className="mx-auto flex max-w-md flex-col items-center">
+              <span
+                aria-hidden="true"
+                className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-blue-500/10 text-blue-600 dark:text-blue-400"
+              >
+                <FileJson className="size-7" />
+              </span>
+              <h2 id="mcq-empty-title" className="text-xl font-semibold tracking-tight">
+                {t("mcqEditor.emptyTitle")}
+              </h2>
+              <p className="mt-2 text-pretty text-sm text-muted-foreground">
+                {t("mcqEditor.emptyBody")}
+              </p>
+
+              <div className="mt-6 grid w-full gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-center">
+                <Button onClick={openFilePicker} className="h-11 md:h-9">
+                  <Upload aria-hidden="true" />
+                  {t("mcqEditor.importJsonFile")}
+                </Button>
+                <Button variant="outline" onClick={() => setShowAddManual(true)} className="h-11 md:h-9">
+                  <Plus aria-hidden="true" />
+                  {t("mcqEditor.addManually")}
+                </Button>
+                <Button variant="outline" onClick={handleLoadExample} className="h-11 md:h-9">
+                  <Sparkles aria-hidden="true" />
+                  {t("mcqEditor.loadExample")}
+                </Button>
+              </div>
+              <div className="mt-3">
+                <HowToImportModal category="mcq" darkMode={darkMode} />
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Main editor content */}
+        {!isEmptyState && (
+          <div className="space-y-6">
+            {/* Toolbar: search and quick actions */}
+            <div className="flex flex-col gap-3 md:flex-row md:items-start">
+              <div className="min-w-0 flex-1">
+                <SearchMcqs
+                  mcqs={mcqs}
+                  onFilterChange={setFilteredMcqs}
+                  darkMode={darkMode}
+                />
+              </div>
+              <div className="flex gap-2 md:shrink-0">
+                <Button
+                  onClick={() => setShowAddManual(true)}
+                  className="h-11 flex-1 md:h-9 md:flex-none"
+                >
+                  <Plus aria-hidden="true" />
+                  {t("mcqEditor.addQuestion")}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={openFilePicker}
+                  className="h-11 flex-1 md:h-9 md:flex-none"
+                >
+                  <Upload aria-hidden="true" />
+                  {t("mcqEditor.import")}
+                </Button>
+              </div>
+            </div>
+
+            {/* Editor tabs */}
+            <Tabs
+              value={activeTab}
+              onValueChange={(val) => setActiveTab(val as "guided" | "json")}
+            >
+              <TabsList className="grid h-11 w-full grid-cols-2 sm:w-80 md:h-10">
+                <TabsTrigger value="guided">
+                  <LayoutList aria-hidden="true" />
+                  {t("mcqEditor.visualEditor")}
+                </TabsTrigger>
+                <TabsTrigger value="json">
+                  <Braces aria-hidden="true" />
+                  {t("mcqEditor.jsonEditor")}
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="guided" className="mt-4 space-y-4">
+                <MCQStructuredEditor
+                  mcqs={mcqs}
+                  onChange={setMcqs}
+                  darkMode={darkMode}
+                  displayedMcqs={filteredMcqs}
+                />
+              </TabsContent>
+
+              <TabsContent value="json" className="mt-4">
+                <MCQJSONEditor
+                  mcqs={mcqs}
+                  onChange={setMcqs}
+                  darkMode={darkMode}
+                />
+              </TabsContent>
+            </Tabs>
           </div>
         )}
-      </div>
-      );
+      </main>
+
+      {/* Dialogs */}
+      <AlertDialog open={showSaveDialog} onOpenChange={setShowSaveDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("mcqEditor.saveDialogTitle", { count: mcqs.length })}</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">
+              {rich(t("mcqEditor.saveDialogBody"), {
+                target: (
+                  <span className="font-medium text-foreground">
+                    {`"${currentSubject?.name ?? ""} › ${currentSet?.name ?? ""}"`}
+                  </span>
+                ),
+              })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isSaving} className="h-11 md:h-9">
+              {t("common.cancel")}
+            </AlertDialogCancel>
+            <Button
+              onClick={confirmSave}
+              pending={isSaving}
+              pendingText={t("common.saving")}
+              className="h-11 md:h-9"
+            >
+              {t("common.save")}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <ImportBehaviorModal
+        open={showImportBehavior}
+        onOpenChange={setShowImportBehavior}
+        newMcqs={pendingImportMcqs}
+        existingMcqCount={mcqs.length}
+        onConfirm={handleImportBehavior}
+        darkMode={darkMode}
+      />
+
+      <AlertDialog
+        open={showUnsavedDialog}
+        onOpenChange={setShowUnsavedDialog}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("mcqEditor.leaveTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("mcqEditor.leaveBody")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-11 md:h-9">{t("mcqEditor.stay")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmNavigation}
+              className="h-11 bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 md:h-9 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40"
+            >
+              {t("mcqEditor.leaveWithoutSaving")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Add a question */}
+      <Dialog open={showAddManual} onOpenChange={setShowAddManual}>
+        <DialogContent
+          // Clicking outside shouldn't throw away a half-written question.
+          onInteractOutside={(e) => e.preventDefault()}
+          className="max-h-[90vh] overflow-y-auto overscroll-contain sm:max-w-2xl supports-[height:100dvh]:max-h-[90dvh]"
+        >
+          <DialogHeader>
+            <DialogTitle>{t("mcqEditor.addDialogTitle")}</DialogTitle>
+            <DialogDescription>
+              {t("mcqEditor.addDialogBody")}
+            </DialogDescription>
+          </DialogHeader>
+          <AddManualQuestion
+            onAdd={handleAddManualQuestion}
+            onClose={() => setShowAddManual(false)}
+            darkMode={darkMode}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

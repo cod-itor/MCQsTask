@@ -14,10 +14,13 @@ import {
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Download, Trash2, RotateCcw, MoreVertical } from "lucide-react";
 import { useState } from "react";
+import { useT } from "@/lib/i18n/client";
 
 interface EditorActionsMenuProps {
   onExport: () => void;
@@ -28,14 +31,17 @@ interface EditorActionsMenuProps {
   darkMode: boolean;
 }
 
+const destructiveAction =
+  "bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40";
+
 export function EditorActionsMenu({
   onExport,
   onRollback,
   onClearAll,
   canRollback,
   hasMcqs,
-  darkMode,
 }: EditorActionsMenuProps) {
+  const t = useT();
   const [showClearDialog, setShowClearDialog] = useState(false);
   const [showRollbackDialog, setShowRollbackDialog] = useState(false);
 
@@ -45,110 +51,93 @@ export function EditorActionsMenu({
         <DropdownMenuTrigger asChild>
           <Button
             variant="outline"
-            size="sm"
+            size="icon"
             disabled={!hasMcqs}
-            className={`${darkMode ? "bg-slate-700 border-slate-600" : ""}`}
-            title="More actions"
+            className="size-11 shrink-0 md:size-9"
+            aria-label={t("editorShared.moreActions")}
+            title={t("editorShared.moreActions")}
           >
-            <MoreVertical className="w-4 h-4" />
-            <span className="sr-only">More actions</span>
+            <MoreVertical aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className={darkMode ? "bg-slate-800 border-slate-700" : ""}
-        >
+        <DropdownMenuContent align="end" className="min-w-52">
           <DropdownMenuItem
             onClick={onExport}
             disabled={!hasMcqs}
-            className={darkMode ? "focus:bg-slate-700" : ""}
+            className="min-h-11 md:min-h-8"
           >
-            <Download className="w-4 h-4 mr-2" />
-            Export JSON
+            <Download aria-hidden="true" />
+            {t("editorShared.exportJson")}
           </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => setShowRollbackDialog(true)}
             disabled={!canRollback}
-            className={darkMode ? "focus:bg-slate-700" : ""}
+            className="min-h-11 md:min-h-8"
           >
-            <RotateCcw className="w-4 h-4 mr-2" />
-            Rollback to Last Saved
+            <RotateCcw aria-hidden="true" />
+            {t("editorShared.revertToLastSave")}
           </DropdownMenuItem>
-          <DropdownMenuSeparator className={darkMode ? "bg-slate-700" : ""} />
+          <DropdownMenuSeparator />
           <DropdownMenuItem
+            variant="destructive"
             onClick={() => setShowClearDialog(true)}
             disabled={!hasMcqs}
-            className={`text-red-500 ${
-              darkMode
-                ? "focus:bg-slate-700 focus:text-red-400"
-                : "focus:text-red-600"
-            }`}
+            className="min-h-11 md:min-h-8"
           >
-            <Trash2 className="w-4 h-4 mr-2" />
-            Erase All Questions
+            <Trash2 aria-hidden="true" />
+            {t("editorShared.removeAllMenu")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {/* Rollback Confirmation */}
+      {/* Rollback confirmation */}
       <AlertDialog
         open={showRollbackDialog}
         onOpenChange={setShowRollbackDialog}
       >
-        <AlertDialogContent
-          className={darkMode ? "bg-slate-800 border-slate-700" : ""}
-        >
-          <AlertDialogTitle>Rollback Changes?</AlertDialogTitle>
-          <AlertDialogDescription>
-            You will lose all unsaved changes and revert to the last saved
-            version. This action cannot be undone.
-          </AlertDialogDescription>
-          <div className="flex gap-3">
-            <AlertDialogCancel
-              className={darkMode ? "bg-slate-700 border-slate-600" : ""}
-            >
-              Cancel
-            </AlertDialogCancel>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("editorShared.revertTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("editorShared.revertBody")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-11 md:h-9">{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 onRollback();
                 setShowRollbackDialog(false);
               }}
-              className="bg-blue-600 hover:bg-blue-700"
+              className="h-11 md:h-9"
             >
-              Rollback
+              {t("editorShared.revertConfirm")}
             </AlertDialogAction>
-          </div>
+          </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Clear All Confirmation */}
+      {/* Clear all confirmation */}
       <AlertDialog open={showClearDialog} onOpenChange={setShowClearDialog}>
-        <AlertDialogContent
-          className={darkMode ? "bg-slate-800 border-slate-700" : ""}
-        >
-          <AlertDialogTitle>Delete All Questions?</AlertDialogTitle>
-          <AlertDialogDescription>
-            This will permanently delete all questions in this editor. This
-            action cannot be undone. Make sure to export your questions first if
-            you need to keep them.
-          </AlertDialogDescription>
-          <div className="flex gap-3">
-            <AlertDialogCancel
-              className={darkMode ? "bg-slate-700 border-slate-600" : ""}
-            >
-              Cancel
-            </AlertDialogCancel>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("editorShared.clearTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("editorShared.clearBody")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-11 md:h-9">{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 onClearAll();
                 setShowClearDialog(false);
               }}
-              className="bg-red-600 hover:bg-red-700"
+              className={`h-11 md:h-9 ${destructiveAction}`}
             >
-              Delete All
+              {t("editorShared.clearConfirm")}
             </AlertDialogAction>
-          </div>
+          </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </>

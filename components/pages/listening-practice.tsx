@@ -1,18 +1,31 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useAttemptSaver } from "@/lib/progress/use-attempt-saver";
 import { useSubjects } from "@/lib/subject-context";
+import { SafeHtml } from "@/components/safe-html";
+import { htmlToPlainText } from "@/lib/safe-html";
+import type { ListeningQuestion } from "@/lib/types";
+import { shuffleArray } from "@/lib/shuffle";
 import { Button } from "@/components/ui/button";
 import { Pause, Play, RefreshCw, Volume2, ArrowLeft, Check, XCircle, RotateCcw, Settings, Shuffle, Lightbulb, Maximize2, X, Keyboard } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import { motion, AnimatePresence, useAnimation, PanInfo, useMotionValue, useTransform } from "framer-motion";
+import { useT } from "@/lib/i18n/client";
+import { rich } from "@/lib/i18n/rich";
+import { m, AnimatePresence, LazyMotion, MotionConfig, useAnimation, PanInfo, useMotionValue, useTransform } from "framer-motion";
+
+// Animation features (including drag) load after the page is interactive.
+const loadMotionFeatures = () => import("./flashcard-motion-features").then((mod) => mod.default);
 import { Card, CardContent } from "@/components/ui/card";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+// Stable empty list: a new [] on every render would re-run the queue effect forever.
+const EMPTY_QUESTIONS: ListeningQuestion[] = [];
 
 interface ListeningPracticeProps {
   onBack: () => void;
@@ -25,10 +38,11 @@ export default function ListeningPractice({
   darkMode,
   onOpenMobileSidebar,
 }: ListeningPracticeProps) {
-  const { activeSubjectId, activeListeningSetId, getListeningSet } = useSubjects();
+  const t = useT();
+  const { activeSubjectId, activeListeningSetId, getListeningSet, isSelectionReady } = useSubjects();
   const currentSet = getListeningSet(activeSubjectId, activeListeningSetId);
   
-  const questions = currentSet?.questions || [];
+  const questions = currentSet?.questions || EMPTY_QUESTIONS;
   
   // Flashcard State
   const [queue, setQueue] = useState([...questions]);
@@ -80,10 +94,35 @@ export default function ListeningPractice({
 
   const currentCard = queue[0];
 
+  // Progress: one attempt per run through the deck (first answer per card counts).
+  const saveAttempt = useAttemptSaver();
+  const sessionStartRef = useRef(0);
+  const attemptSavedRef = useRef(false);
+  useEffect(() => {
+    if (queue.length > 0 || history.length === 0 || attemptSavedRef.current || !currentSet) return;
+    attemptSavedRef.current = true;
+    const firstAnswer = new Map<string, boolean>();
+    for (const entry of history) {
+      const id = entry.card?.id;
+      if (typeof id === "string" && id !== "" && !firstAnswer.has(id)) firstAnswer.set(id, entry.action === "know");
+    }
+    const results = [...firstAnswer].map(([questionId, correct]) => ({ questionId, correct }));
+    saveAttempt({
+      practiceSetId: currentSet.id,
+      mode: "listening",
+      score: results.filter((r) => r.correct).length,
+      total: results.length,
+      durationMs: Math.max(0, Date.now() - sessionStartRef.current),
+      results,
+    });
+  }, [queue.length, history, currentSet, saveAttempt]);
+
   // Shuffle effect
   useEffect(() => {
+    sessionStartRef.current = Date.now();
+    attemptSavedRef.current = false;
     if (isShuffled) {
-      setQueue([...questions].sort(() => Math.random() - 0.5));
+      setQueue(shuffleArray(questions));
     } else {
       setQueue([...questions]);
     }
@@ -99,7 +138,8 @@ export default function ListeningPractice({
     }
     
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
+    // Cards may contain formatting tags: read only the text.
+    const utterance = new SpeechSynthesisUtterance(htmlToPlainText(text));
     
     const hasKorean = /[\u3131-\uD79D]/ugi.test(text);
     utterance.lang = hasKorean ? "ko-KR" : "en-US";
@@ -285,16 +325,18 @@ export default function ListeningPractice({
   };
 
   if (!questions || questions.length === 0) {
+    // Don't flash "no data" while the saved selection is still being restored.
+    if (!isSelectionReady) return null;
     return (
-      <div className={`min-h-screen pt-20 transition-colors duration-300 ${darkMode ? "bg-slate-900 text-white" : "bg-gray-50 text-gray-900"}`}>
+      <div className={`min-h-screen pt-20 transition-colors duration-300 ${"bg-background text-foreground"}`}>
         <div className="container mx-auto px-4 max-w-4xl py-8">
           <Button onClick={onBack} variant="ghost" className="mb-6">
-            <ArrowLeft className="w-4 h-4 mr-2" /> Back
+            <ArrowLeft className="w-4 h-4 mr-2" /> {t("common.back")}
           </Button>
           <div className="text-center py-12">
-            <h2 className="text-2xl font-bold mb-4">No Flashcard Practice Data</h2>
-            <p className="text-gray-500 mb-6">Please load a Listening JSON file first.</p>
-            <Button onClick={onBack}>Return to Dashboard</Button>
+            <h2 className="text-2xl font-bold mb-4">{t("listeningPractice.emptyTitle")}</h2>
+            <p className="text-gray-500 mb-6">{t("listeningPractice.emptyBody")}</p>
+            <Button onClick={onBack}>{t("listeningPractice.returnToDashboard")}</Button>
           </div>
         </div>
       </div>
@@ -314,9 +356,11 @@ export default function ListeningPractice({
   const progressPercentage = (knownCount / originalLength) * 100;
 
   return (
+    <LazyMotion features={loadMotionFeatures} strict>
+    <MotionConfig reducedMotion="user">
     <div 
       ref={containerRef}
-      className={`fixed inset-0 z-[100] flex flex-col transition-colors duration-300 overflow-y-auto ${darkMode ? "bg-slate-900" : "bg-gray-50"} ${isFullscreen ? "p-0" : "pt-4 md:pt-8"}`}
+      className={`fixed inset-0 z-[100] flex flex-col transition-colors duration-300 overflow-y-auto ${"bg-gray-50 dark:bg-slate-900"} ${isFullscreen ? "p-0" : "pt-4 md:pt-8"}`}
     >
 
 
@@ -326,8 +370,8 @@ export default function ListeningPractice({
         {/* Settings Bar & Back Button */}
         <div className="flex items-center justify-between mb-6">
           {!isFullscreen ? (
-            <Button onClick={onBack} variant="ghost" className={darkMode ? "text-slate-300 hover:text-white hover:bg-slate-800" : "text-gray-600 hover:text-gray-900 hover:bg-gray-200"}>
-              <ArrowLeft className="w-4 h-4 mr-2" /> Back
+            <Button onClick={onBack} variant="ghost" className={"text-gray-600 hover:text-gray-900 hover:bg-gray-200 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800"}>
+              <ArrowLeft className="w-4 h-4 mr-2" /> {t("common.back")}
             </Button>
           ) : <div />}
           
@@ -336,23 +380,23 @@ export default function ListeningPractice({
               variant="outline"
               size="sm"
               onClick={() => setIsShuffled(!isShuffled)}
-              className={isShuffled ? "bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:border-purple-800" : (darkMode ? "border-slate-700 bg-slate-800 text-slate-300" : "")}
+              className={isShuffled ? "bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:border-purple-800" : ("dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300")}
             >
               <Shuffle className="w-4 h-4 mr-2" />
-              {isShuffled ? "Shuffled" : "Shuffle"}
+              {isShuffled ? t("practice.shuffled") : t("listeningPractice.shuffle")}
             </Button>
             
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className={darkMode ? "border-slate-700 bg-slate-800 text-slate-300" : ""}>
+                <Button variant="outline" size="sm" className={"dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"}>
                   <Settings className="w-4 h-4 mr-2" />
-                  Settings
+                  {t("listeningPractice.settings")}
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className={`w-56 p-2 z-[110] ${darkMode ? "bg-slate-800 border-slate-700 text-slate-200" : ""}`}>
+              <DropdownMenuContent align="end" className={`w-56 p-2 z-[110] ${"dark:bg-slate-800 dark:border-slate-700 dark:text-slate-200"}`}>
                 <div className="mb-2 px-2 pb-2 border-b border-gray-200 dark:border-slate-700">
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold">Speed</span>
+                    <span className="text-sm font-semibold">{t("listeningPractice.speed")}</span>
                     <span className="text-sm font-medium">{playbackSpeed.toFixed(1)}x</span>
                   </div>
                   <div className="px-1 py-2">
@@ -370,12 +414,12 @@ export default function ListeningPractice({
                 
                 <div className="mb-2 px-2 py-2 border-b border-gray-200 dark:border-slate-700">
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-semibold">Auto Speak</span>
+                    <span className="text-sm font-semibold">{t("listeningPractice.autoSpeak")}</span>
                     <Switch checked={autoSpeak} onCheckedChange={setAutoSpeak} />
                   </div>
                   {autoSpeak && (
                     <div className="flex items-center justify-between text-sm">
-                      <span>Delay (sec)</span>
+                      <span>{t("listeningPractice.delay")}</span>
                       <div className="flex items-center gap-2">
                         <Button variant="outline" size="icon" className="h-6 w-6" onClick={() => setRepeatDelay(Math.max(1, repeatDelay - 1))}>-</Button>
                         <span className="w-4 text-center">{repeatDelay}</span>
@@ -392,12 +436,12 @@ export default function ListeningPractice({
         {/* Progress bar */}
         <div className="mb-6">
           <div className="flex justify-between text-sm mb-2 font-medium">
-            <span className={darkMode ? "text-slate-400" : "text-gray-500"}>
-              Remaining: {queue.length} card{queue.length !== 1 ? 's' : ''}
+            <span className={"text-muted-foreground"}>
+              {t("listeningPractice.remaining", { count: queue.length })}
             </span>
-            <span className={darkMode ? "text-blue-400" : "text-blue-600"}>{Math.round(progressPercentage)}% Known</span>
+            <span className={"text-blue-600 dark:text-blue-400"}>{t("listeningPractice.percentKnown", { percent: Math.round(progressPercentage) })}</span>
           </div>
-          <div className={`h-2 rounded-full overflow-hidden ${darkMode ? "bg-slate-800" : "bg-gray-200"}`}>
+          <div className={`h-2 rounded-full overflow-hidden ${"bg-gray-200 dark:bg-slate-800"}`}>
             <div 
               className="h-full bg-purple-600 transition-all duration-300 ease-out"
               style={{ width: `${progressPercentage}%` }}
@@ -407,7 +451,7 @@ export default function ListeningPractice({
 
         {/* Top Controls */}
         <div className="flex justify-end items-center gap-2 w-full max-w-3xl mx-auto mb-2">
-          <Button variant="ghost" size="icon" onClick={handleUndo} disabled={history.length === 0} title="Undo (Ctrl+Z)" className={darkMode ? "text-slate-400 hover:text-white" : "text-gray-500 hover:text-gray-900"}>
+          <Button variant="ghost" size="icon" onClick={handleUndo} disabled={history.length === 0} title={t("listeningPractice.undo")} className={"text-gray-500 hover:text-gray-900 dark:text-slate-400 dark:hover:text-white"}>
             <RotateCcw className="w-5 h-5" />
           </Button>
         </div>
@@ -415,37 +459,37 @@ export default function ListeningPractice({
         {/* Score Counters (Quizlet style) */}
         <div className="flex justify-between items-center w-full max-w-3xl mx-auto mb-4 px-2">
           {/* Still learning (Left) */}
-          <motion.div 
+          <m.div 
             key={`learning-${learningCount}`}
             initial={{ scale: 1.1 }}
             animate={{ scale: 1 }}
             className="flex items-center gap-3 font-bold text-lg"
           >
-            <div className={`flex items-center justify-center min-w-[2.5rem] h-10 px-3 rounded-full border-2 ${darkMode ? "border-orange-500 text-orange-400" : "border-orange-500 text-orange-600"}`}>
+            <div className={`flex items-center justify-center min-w-[2.5rem] h-10 px-3 rounded-full border-2 ${"border-orange-500 text-orange-600 dark:border-orange-500 dark:text-orange-400"}`}>
               {learningCount}
             </div>
-            <span className={darkMode ? "text-orange-400" : "text-orange-600"}>Still learning</span>
-          </motion.div>
+            <span className={"text-orange-600 dark:text-orange-400"}>{t("listeningPractice.stillLearning")}</span>
+          </m.div>
 
           {/* Known (Right) */}
-          <motion.div 
+          <m.div 
             key={`known-${knownCount}`}
             initial={{ scale: 1.1 }}
             animate={{ scale: 1 }}
             className="flex items-center gap-3 font-bold text-lg"
           >
-            <span className={darkMode ? "text-emerald-400" : "text-emerald-600"}>Know</span>
-            <div className={`flex items-center justify-center min-w-[2.5rem] h-10 px-3 rounded-full border-2 ${darkMode ? "border-emerald-500 text-emerald-400" : "border-emerald-500 text-emerald-600"}`}>
+            <span className={"text-emerald-600 dark:text-emerald-400"}>{t("listeningPractice.know")}</span>
+            <div className={`flex items-center justify-center min-w-[2.5rem] h-10 px-3 rounded-full border-2 ${"border-emerald-500 text-emerald-600 dark:border-emerald-500 dark:text-emerald-400"}`}>
               {knownCount}
             </div>
-          </motion.div>
+          </m.div>
         </div>
 
         {/* 3D Flashcard Container */}
         <div className="shrink-0 flex flex-col items-center justify-center relative perspective-1000 mb-8 w-full min-h-[400px]">
           <AnimatePresence mode="wait">
             {queue.length > 0 ? (
-              <motion.div
+              <m.div
                 key={currentCard?.q || "empty"}
                 drag="x"
                 dragConstraints={{ left: 0, right: 0 }}
@@ -458,7 +502,7 @@ export default function ListeningPractice({
                 style={{ x, transformStyle: "preserve-3d" }}
               >
                 {/* Flipping wrapper */}
-                <motion.div
+                <m.div
                   className={`w-full relative`}
                   initial={false}
                   animate={{ rotateY: isFlipped ? 180 : 0 }}
@@ -467,36 +511,36 @@ export default function ListeningPractice({
                 >
                   
                   {/* FRONT FACE (Merged UI) */}
-                  <motion.div 
+                  <m.div 
                     className={`w-full backface-hidden rounded-3xl p-6 md:p-10 flex flex-col border-2 ${
                       !isFlipped ? 'relative min-h-[400px] sm:min-h-[450px] md:min-h-[500px]' : 'absolute inset-0 overflow-hidden'
                     } ${
-                      darkMode ? "bg-slate-800" : "bg-white"
+                      "bg-card"
                     }`}
                     style={{ backfaceVisibility: "hidden", borderColor, boxShadow }}
                   >
                     {/* Drag Overlays */}
-                    <motion.div 
-                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${darkMode ? "bg-slate-800" : "bg-white"}`}
+                    <m.div 
+                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${"bg-card"}`}
                       style={{ opacity: knowOpacity }}
                     >
-                      <span className="text-6xl md:text-8xl font-black text-emerald-500 drop-shadow-md tracking-tighter">Know</span>
-                    </motion.div>
-                    <motion.div 
-                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${darkMode ? "bg-slate-800" : "bg-white"}`}
+                      <span className="text-6xl md:text-8xl font-black text-emerald-500 drop-shadow-md tracking-tighter">{t("listeningPractice.know")}</span>
+                    </m.div>
+                    <m.div 
+                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${"bg-card"}`}
                       style={{ opacity: learningOpacity }}
                     >
-                      <span className="text-5xl md:text-7xl font-black text-orange-500 drop-shadow-md tracking-tighter text-center leading-tight">Still<br/>learning</span>
-                    </motion.div>
+                      <span className="text-5xl md:text-7xl font-black text-orange-500 drop-shadow-md tracking-tighter text-center leading-tight">{rich(t("listeningPractice.stillLearningOverlay"), { br: <br /> })}</span>
+                    </m.div>
                     <div className="flex justify-between items-start mb-4">
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={(e) => { e.stopPropagation(); setShowHint(!showHint); }}
-                        className={darkMode ? "text-yellow-500 hover:bg-yellow-500/10" : "text-yellow-600 hover:bg-yellow-50"}
+                        className={"text-yellow-600 hover:bg-yellow-50 dark:text-yellow-500 dark:hover:bg-yellow-500/10"}
                       >
                         <Lightbulb className="w-4 h-4 mr-2" />
-                        Hint
+                        {t("listeningPractice.hint")}
                       </Button>
                     </div>
 
@@ -504,7 +548,7 @@ export default function ListeningPractice({
                       <div className="w-full py-4 flex flex-col items-center shrink-0">
                         {currentCard?.imageUrl && (
                           <div className="mb-4 w-full flex justify-center relative group/image shrink-0">
-                            <img draggable={false} src={currentCard.imageUrl} alt="Flashcard visual" className="max-w-full rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 select-none" style={{ maxHeight: '60vh' }} />
+                            <img draggable={false} src={currentCard.imageUrl} alt={t("listeningPractice.imageAlt")} className="max-w-full rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 select-none" style={{ maxHeight: '60vh' }} />
                             <Button 
                               variant="secondary" 
                               size="icon" 
@@ -515,18 +559,18 @@ export default function ListeningPractice({
                             </Button>
                           </div>
                         )}
-                        <h1 className={`font-bold break-words w-full text-center whitespace-pre-wrap text-2xl sm:text-3xl md:text-4xl ${darkMode ? "text-white" : "text-gray-900"} shrink-0`}>
-                          <span dangerouslySetInnerHTML={{ __html: currentCard?.q || "" }} />
+                        <h1 className={`font-bold break-words w-full text-center whitespace-pre-wrap text-2xl sm:text-3xl md:text-4xl ${"text-foreground"} shrink-0`}>
+                          <SafeHtml html={currentCard?.q || ""} />
                         </h1>
                         
                         {showHint && (
-                          <motion.div 
+                          <m.div 
                             initial={{ opacity: 0, y: 10 }}
                             animate={{ opacity: 1, y: 0 }}
-                            className={`mt-6 mx-auto p-4 rounded-xl text-sm max-w-sm shrink-0 ${darkMode ? "bg-slate-700 text-slate-300" : "bg-gray-100 text-gray-600"}`}
+                            className={`mt-6 mx-auto p-4 rounded-xl text-sm max-w-sm shrink-0 ${"bg-gray-100 text-gray-600 dark:bg-slate-700 dark:text-slate-300"}`}
                           >
-                            {currentCard?.a ? `Hint: ${currentCard.a.substring(0, Math.max(3, Math.floor(currentCard.a.length / 3)))}...` : "Hint: Try listening to the audio again slowly, or focus on the main verb."}
-                          </motion.div>
+                            {currentCard?.a ? t("listeningPractice.hintText", { text: currentCard.a.substring(0, Math.max(3, Math.floor(currentCard.a.length / 3))) }) : t("listeningPractice.hintFallback")}
+                          </m.div>
                         )}
                       </div>
                     </div>
@@ -536,7 +580,7 @@ export default function ListeningPractice({
                         onClick={handleManualSpeak}
                         variant="outline"
                         size="lg"
-                        className={`rounded-full w-16 h-16 ${darkMode ? "border-purple-500/30 text-purple-400 hover:bg-purple-500/20" : "border-purple-200 text-purple-600 hover:bg-purple-50"}`}
+                        className={`rounded-full w-16 h-16 ${"border-purple-200 text-purple-600 hover:bg-purple-50 dark:border-purple-500/30 dark:text-purple-400 dark:hover:bg-purple-500/20"}`}
                       >
                         <Volume2 className="w-8 h-8" />
                       </Button>
@@ -552,20 +596,20 @@ export default function ListeningPractice({
                     </div>
 
                     {autoSpeak && isPlaying && (
-                      <div className={`mt-6 text-sm flex items-center justify-center gap-2 ${darkMode ? "text-purple-400" : "text-purple-600"} animate-pulse`}>
+                      <div className={`mt-6 text-sm flex items-center justify-center gap-2 ${"text-purple-600 dark:text-purple-400"} animate-pulse`}>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        Auto-repeating every {repeatDelay}s
+                        {t("listeningPractice.autoRepeating", { seconds: repeatDelay })}
                       </div>
                     )}
                     
-                  </motion.div>
+                  </m.div>
 
                   {/* BACK FACE */}
-                  <motion.div 
+                  <m.div 
                     className={`w-full backface-hidden rounded-3xl p-8 flex flex-col border-2 ${
                       isFlipped ? 'relative min-h-[400px] sm:min-h-[450px] md:min-h-[500px]' : 'absolute inset-0 overflow-hidden'
                     } ${
-                      darkMode ? "bg-slate-800" : "bg-white"
+                      "bg-card"
                     }`}
                     style={{ 
                       backfaceVisibility: "hidden", 
@@ -576,24 +620,24 @@ export default function ListeningPractice({
                     onClick={() => setIsFlipped(false)}
                   >
                     {/* Drag Overlays */}
-                    <motion.div 
-                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${darkMode ? "bg-slate-800" : "bg-white"}`}
+                    <m.div 
+                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${"bg-card"}`}
                       style={{ opacity: knowOpacity }}
                     >
-                      <span className="text-6xl md:text-8xl font-black text-emerald-500 drop-shadow-md tracking-tighter">Know</span>
-                    </motion.div>
-                    <motion.div 
-                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${darkMode ? "bg-slate-800" : "bg-white"}`}
+                      <span className="text-6xl md:text-8xl font-black text-emerald-500 drop-shadow-md tracking-tighter">{t("listeningPractice.know")}</span>
+                    </m.div>
+                    <m.div 
+                      className={`absolute inset-0 z-50 flex items-center justify-center rounded-3xl pointer-events-none ${"bg-card"}`}
                       style={{ opacity: learningOpacity }}
                     >
-                      <span className="text-5xl md:text-7xl font-black text-orange-500 drop-shadow-md tracking-tighter text-center leading-tight">Still<br/>learning</span>
-                    </motion.div>
-                    <div className="text-center opacity-50 text-sm mb-4 shrink-0">Answer</div>
+                      <span className="text-5xl md:text-7xl font-black text-orange-500 drop-shadow-md tracking-tighter text-center leading-tight">{rich(t("listeningPractice.stillLearningOverlay"), { br: <br /> })}</span>
+                    </m.div>
+                    <div className="text-center opacity-50 text-sm mb-4 shrink-0">{t("listeningPractice.answer")}</div>
                     <div className={`flex-1 flex flex-col items-center text-center overflow-y-auto w-full ${currentCard?.imageUrl ? 'justify-start' : 'justify-center'}`}>
                       <div className="w-full py-4 flex flex-col items-center shrink-0">
                         {currentCard?.imageUrl && (
                           <div className="mb-4 w-full flex justify-center max-h-48 md:max-h-56 relative group/image shrink-0">
-                            <img draggable={false} src={currentCard.imageUrl} alt="Flashcard visual" className="max-w-full max-h-full object-contain rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 select-none" />
+                            <img draggable={false} src={currentCard.imageUrl} alt={t("listeningPractice.imageAlt")} className="max-w-full max-h-full object-contain rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 select-none" />
                             <Button 
                               variant="secondary" 
                               size="icon" 
@@ -604,38 +648,38 @@ export default function ListeningPractice({
                             </Button>
                           </div>
                         )}
-                        <div className={`text-xl font-medium break-words w-full whitespace-pre-wrap ${currentCard?.a && currentCard.a.length > 150 ? 'line-clamp-5' : ''} ${currentCard?.a ? (darkMode ? "text-white" : "text-gray-900") : `italic ${darkMode ? "text-slate-400" : "text-gray-500"}`} shrink-0`}>
-                          {currentCard?.a ? <span dangerouslySetInnerHTML={{ __html: currentCard.a }} /> : "No answer provided"}
+                        <div className={`text-xl font-medium break-words w-full whitespace-pre-wrap ${currentCard?.a && currentCard.a.length > 150 ? 'line-clamp-5' : ''} ${currentCard?.a ? ("text-foreground") : `italic ${"text-muted-foreground"}`} shrink-0`}>
+                          {currentCard?.a ? <SafeHtml html={currentCard.a} /> : t("listeningPractice.noAnswer")}
                         </div>
                         {currentCard?.a && currentCard.a.length > 150 && (
-                          <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setExpandedText({ title: "Answer", content: currentCard.a }); }} className={`mt-2 ${darkMode ? "text-blue-400 hover:text-blue-300" : "text-blue-600 hover:text-blue-700"} shrink-0`}>
-                            <Maximize2 className="w-3 h-3 mr-1" /> Read More
+                          <Button variant="ghost" size="sm" onClick={(e) => { e.stopPropagation(); setExpandedText({ title: t("listeningPractice.answer"), content: currentCard.a ?? "" }); }} className={`mt-2 ${"text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"} shrink-0`}>
+                            <Maximize2 className="w-3 h-3 mr-1" /> {t("listeningPractice.readMore")}
                           </Button>
                         )}
                         {(currentCard?.easy || currentCard?.keywords || currentCard?.memory) && (
-                          <div className={`w-full text-left space-y-3 mt-6 p-4 rounded-xl border ${darkMode ? "bg-slate-900/50 border-slate-700/50" : "bg-slate-50 border-slate-200"}`}>
+                          <div className={`w-full text-left space-y-3 mt-6 p-4 rounded-xl border ${"bg-slate-50 border-slate-200 dark:bg-slate-900/50 dark:border-slate-700/50"}`}>
                             {currentCard?.easy && (
                               <div className="space-y-1">
-                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${darkMode ? "text-emerald-400" : "text-emerald-600"}`}>
-                                  <span>🟢</span> Easy Tip
+                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-emerald-600 dark:text-emerald-400"}`}>
+                                  <span>🟢</span> {t("practice.tipEasy")}
                                 </div>
-                                <div className={`text-sm ${darkMode ? "text-slate-300" : "text-slate-700"}`} dangerouslySetInnerHTML={{ __html: currentCard.easy }} />
+                                <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.easy} />
                               </div>
                             )}
                             {currentCard?.keywords && (
                               <div className="space-y-1">
-                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${darkMode ? "text-amber-400" : "text-amber-600"}`}>
-                                  <span>🔑</span> Key Words
+                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-amber-600 dark:text-amber-400"}`}>
+                                  <span>🔑</span> {t("practice.tipKeywords")}
                                 </div>
-                                <div className={`text-sm ${darkMode ? "text-slate-300" : "text-slate-700"}`} dangerouslySetInnerHTML={{ __html: currentCard.keywords }} />
+                                <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.keywords} />
                               </div>
                             )}
                             {currentCard?.memory && (
                               <div className="space-y-1">
-                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${darkMode ? "text-blue-400" : "text-blue-600"}`}>
-                                  <span>🧠</span> Memory
+                                <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-blue-600 dark:text-blue-400"}`}>
+                                  <span>🧠</span> {t("practice.tipMemory")}
                                 </div>
-                                <div className={`text-sm ${darkMode ? "text-slate-300" : "text-slate-700"}`} dangerouslySetInnerHTML={{ __html: currentCard.memory }} />
+                                <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.memory} />
                               </div>
                             )}
                           </div>
@@ -643,28 +687,30 @@ export default function ListeningPractice({
                       </div>
                     </div>
                     <div className="mt-auto text-center text-sm font-medium opacity-50 flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
-                      <span className="flex items-center gap-1">Swipe <ArrowLeft className="w-3 h-3"/> for Still Learning</span>
-                      <span className="flex items-center gap-1">Swipe <ArrowLeft className="w-3 h-3 rotate-180"/> for Know</span>
+                      <span className="flex items-center gap-1">{rich(t("listeningPractice.swipeLearning"), { arrow: <ArrowLeft className="w-3 h-3"/> })}</span>
+                      <span className="flex items-center gap-1">{rich(t("listeningPractice.swipeKnow"), { arrow: <ArrowLeft className="w-3 h-3 rotate-180"/> })}</span>
                     </div>
-                  </motion.div>
+                  </m.div>
 
-                </motion.div>
-              </motion.div>
+                </m.div>
+              </m.div>
             ) : (
-              <motion.div 
+              <m.div 
                 initial={{ opacity: 0, scale: 0.9 }}
                 animate={{ opacity: 1, scale: 1 }}
                 className={`w-full max-w-lg p-12 rounded-3xl text-center shadow-2xl border flex flex-col items-center ${
-                  darkMode ? "bg-slate-800 border-slate-700" : "bg-white border-gray-200"
+                  "bg-white border-gray-200 dark:bg-slate-800 dark:border-slate-700"
                 }`}
               >
                 <div className="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center mb-6">
                   <Check className="w-10 h-10 text-green-500" />
                 </div>
-                <h2 className={`text-3xl font-bold mb-4 ${darkMode ? "text-white" : "text-gray-900"}`}>Session Complete!</h2>
-                <p className={`mb-8 ${darkMode ? "text-slate-400" : "text-gray-500"}`}>You've successfully reviewed all cards in this set.</p>
+                <h2 className={`text-3xl font-bold mb-4 ${"text-foreground"}`}>{t("listeningPractice.sessionComplete")}</h2>
+                <p className={`mb-8 ${"text-muted-foreground"}`}>{t("listeningPractice.sessionCompleteBody")}</p>
                 <Button 
                   onClick={() => {
+                    sessionStartRef.current = Date.now();
+                    attemptSavedRef.current = false;
                     setQueue([...questions]);
                     setKnownCount(0);
                     setLearningCount(0);
@@ -672,9 +718,9 @@ export default function ListeningPractice({
                   }} 
                   className="w-full bg-blue-600 hover:bg-blue-700 text-white py-6 text-lg rounded-xl"
                 >
-                  Review Again
+                  {t("listeningPractice.reviewAgain")}
                 </Button>
-              </motion.div>
+              </m.div>
             )}
           </AnimatePresence>
         </div>
@@ -689,10 +735,10 @@ export default function ListeningPractice({
                 disabled={queue.length === 0}
                 onClick={() => handleGrade("learning")}
                 className={`flex-1 max-w-[200px] h-16 rounded-2xl text-lg font-bold border-2 transition-all ${
-                  darkMode ? "border-orange-500/50 text-orange-400 hover:bg-orange-500/10 hover:border-orange-500" : "border-orange-200 text-orange-600 hover:bg-orange-50"
+                  "border-orange-200 text-orange-600 hover:bg-orange-50 dark:border-orange-500/50 dark:text-orange-400 dark:hover:bg-orange-500/10 dark:hover:border-orange-500"
                 }`}
               >
-                <X className="w-6 h-6 mr-2" /> Still learning
+                <X className="w-6 h-6 mr-2" /> {t("listeningPractice.stillLearning")}
               </Button>
               
               <Button
@@ -701,7 +747,7 @@ export default function ListeningPractice({
                 onClick={() => handleGrade("know")}
                 className={`flex-1 max-w-[200px] h-16 rounded-2xl text-lg font-bold transition-all bg-green-500 hover:bg-green-600 text-white shadow-lg shadow-green-500/20`}
               >
-                <Check className="w-6 h-6 mr-2" /> Know
+                <Check className="w-6 h-6 mr-2" /> {t("listeningPractice.know")}
               </Button>
             </div>
           </div>
@@ -713,12 +759,12 @@ export default function ListeningPractice({
                   checked={isTrackProgress}
                   onCheckedChange={setIsTrackProgress}
                 />
-                <label htmlFor="track-progress" className={`text-sm ${darkMode ? "text-slate-400" : "text-gray-500"}`}>
-                  Track progress
+                <label htmlFor="track-progress" className={`text-sm ${"text-muted-foreground"}`}>
+                  {t("listeningPractice.trackProgress")}
                 </label>
              </div>
-             <div className={`text-xs flex items-center gap-2 opacity-50 ${darkMode ? "text-slate-400" : "text-gray-500"}`}>
-               <Keyboard className="w-4 h-4" /> Use ← and → keys
+             <div className={`text-xs flex items-center gap-2 opacity-50 ${"text-muted-foreground"}`}>
+               <Keyboard className="w-4 h-4" /> {t("listeningPractice.keysHint")}
              </div>
           </div>
         </div>
@@ -726,39 +772,39 @@ export default function ListeningPractice({
       </div>
       {/* Expansion Dialog */}
       <Dialog open={!!expandedText} onOpenChange={(open) => !open && setExpandedText(null)}>
-        <DialogContent className={`max-w-2xl max-h-[80vh] overflow-y-auto flex flex-col ${darkMode ? "bg-slate-900 border-slate-700 text-slate-100" : "bg-white text-gray-900"}`}>
+        <DialogContent className={`max-w-2xl max-h-[80vh] overflow-y-auto flex flex-col ${"bg-white text-gray-900 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100"}`}>
           <DialogHeader>
             <DialogTitle className="text-center opacity-70 text-sm uppercase tracking-wider font-semibold">
               {expandedText?.title}
             </DialogTitle>
           </DialogHeader>
                     <div className="mt-4 text-left font-serif leading-relaxed text-lg whitespace-pre-wrap pb-6">
-            <div dangerouslySetInnerHTML={{ __html: expandedText?.content || "" }} />
+            <SafeHtml as="div" html={expandedText?.content || ""} />
             
             {(currentCard?.easy || currentCard?.keywords || currentCard?.memory) && (
-              <div className={`w-full text-left space-y-3 mt-6 p-4 rounded-xl border ${darkMode ? "bg-slate-800/50 border-slate-700/50" : "bg-slate-50 border-slate-200"}`}>
+              <div className={`w-full text-left space-y-3 mt-6 p-4 rounded-xl border ${"bg-slate-50 border-slate-200 dark:bg-slate-800/50 dark:border-slate-700/50"}`}>
                 {currentCard?.easy && (
                   <div className="space-y-1">
-                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${darkMode ? "text-emerald-400" : "text-emerald-600"}`}>
-                      <span>🟢</span> Easy Tip
+                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-emerald-600 dark:text-emerald-400"}`}>
+                      <span>🟢</span> {t("practice.tipEasy")}
                     </div>
-                    <div className={`text-sm ${darkMode ? "text-slate-300" : "text-slate-700"}`} dangerouslySetInnerHTML={{ __html: currentCard.easy }} />
+                    <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.easy} />
                   </div>
                 )}
                 {currentCard?.keywords && (
                   <div className="space-y-1">
-                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${darkMode ? "text-amber-400" : "text-amber-600"}`}>
-                      <span>🔑</span> Key Words
+                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-amber-600 dark:text-amber-400"}`}>
+                      <span>🔑</span> {t("practice.tipKeywords")}
                     </div>
-                    <div className={`text-sm ${darkMode ? "text-slate-300" : "text-slate-700"}`} dangerouslySetInnerHTML={{ __html: currentCard.keywords }} />
+                    <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.keywords} />
                   </div>
                 )}
                 {currentCard?.memory && (
                   <div className="space-y-1">
-                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${darkMode ? "text-blue-400" : "text-blue-600"}`}>
-                      <span>🧠</span> Memory
+                    <div className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1 ${"text-blue-600 dark:text-blue-400"}`}>
+                      <span>🧠</span> {t("practice.tipMemory")}
                     </div>
-                    <div className={`text-sm ${darkMode ? "text-slate-300" : "text-slate-700"}`} dangerouslySetInnerHTML={{ __html: currentCard.memory }} />
+                    <SafeHtml as="div" className={`text-sm ${"text-slate-700 dark:text-slate-300"}`} html={currentCard.memory} />
                   </div>
                 )}
               </div>
@@ -775,7 +821,7 @@ export default function ListeningPractice({
               <img 
                 src={fullscreenImageSrc} 
                 className="max-w-full max-h-[95vh] object-contain rounded-xl shadow-2xl" 
-                alt="Fullscreen visual" 
+                alt={t("listeningPractice.fullscreenImageAlt")}
                 onClick={(e) => e.stopPropagation()}
               />
             )}
@@ -783,5 +829,7 @@ export default function ListeningPractice({
         </DialogContent>
       </Dialog>
     </div>
+    </MotionConfig>
+    </LazyMotion>
   );
 }

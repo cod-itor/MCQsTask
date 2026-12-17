@@ -1,23 +1,25 @@
 import type { ValidationResult } from "./mcq-validation"
 import { validateMCQs } from "./mcq-validation"
 import { sanitizeParsedJSON } from "./utils"
+import { createTranslator, type TFunction } from "./i18n/translate"
 
-export async function parseJSONFile(file: File): Promise<ValidationResult> {
+export async function parseJSONFile(file: File, t: TFunction = createTranslator("en")): Promise<ValidationResult> {
   try {
     const text = await file.text()
     const data = JSON.parse(text)
     const sanitizedData = sanitizeParsedJSON(data)
-    return validateMCQs(sanitizedData)
+    // Imports may give the answer as the option text (see "How to import").
+    return validateMCQs(sanitizedData, { allowAnswerText: true }, t)
   } catch (error) {
     if (error instanceof SyntaxError) {
       return {
         isValid: false,
-        errors: [{ mcqIndex: -1, field: "file", message: `JSON parsing error: ${error.message}` }],
+        errors: [{ mcqIndex: -1, field: "file", message: t("mcqValidation.parseError", { message: error.message }) }],
       }
     }
     return {
       isValid: false,
-      errors: [{ mcqIndex: -1, field: "file", message: "Failed to read file" }],
+      errors: [{ mcqIndex: -1, field: "file", message: t("mcqValidation.readFailed") }],
     }
   }
 }

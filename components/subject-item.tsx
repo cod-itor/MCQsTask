@@ -1,11 +1,19 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
+import { toast } from "sonner"
+import { Folder, Loader2, MoreHorizontal, Pencil, Star, Trash2 } from "lucide-react"
 import { useSubjects } from "@/lib/subject-context"
 import type { Subject } from "@/lib/types"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -13,6 +21,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { truncateName } from "@/lib/utils"
+import { useT } from "@/lib/i18n/client"
+import { OfflineError } from "@/lib/offline/require-online"
 
 interface SubjectItemProps {
   subject: Subject
@@ -22,36 +33,95 @@ interface SubjectItemProps {
 }
 
 export default function SubjectItem({ subject, isActive, onClick, darkMode }: SubjectItemProps) {
+  const t = useT()
   const { toggleFavorite, renameSubject, deleteSubject, mcqSets, readingSets, listeningSets } = useSubjects()
-  const [showMenu, setShowMenu] = useState(false)
   const [isRenaming, setIsRenaming] = useState(false)
   const [showDeleteModal, setShowDeleteModal] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
+  // Rename or favourite waiting for the server: the row shows a spinner and is disabled.
+  const [pendingAction, setPendingAction] = useState<"rename" | "favorite" | null>(null)
+  // The new name, shown while the rename is saving (reverts if it fails).
+  const [pendingName, setPendingName] = useState<string | null>(null)
   const [newName, setNewName] = useState(subject.name)
+  // Enter and the following blur both end renaming: only handle it once.
+  const renameDoneRef = useRef(true)
+  // Keep focus in the rename field instead of returning it to the menu button.
+  const keepFocusRef = useRef(false)
 
-  const handleRename = () => {
-    if (newName.trim() && newName !== subject.name) {
-      renameSubject(subject.id, newName.trim())
-    }
-    setIsRenaming(false)
+  const startRename = () => {
+    setNewName(subject.name)
+    renameDoneRef.current = false
+    keepFocusRef.current = true
+    setIsRenaming(true)
   }
+
+  const handleRename = async () => {
+    if (renameDoneRef.current) return
+    renameDoneRef.current = true
+    setIsRenaming(false)
+    const trimmed = newName.trim()
+    if (!trimmed) {
+      // Keep the old name, but say why nothing changed.
+      setNewName(subject.name)
+      toast.error(t("subjectItem.nameRequired"))
+      return
+    }
+    if (trimmed === subject.name) return
+    setPendingAction("rename")
+    setPendingName(trimmed)
+    try {
+      await renameSubject(subject.id, trimmed)
+      toast.success(t("subjectItem.renamed", { name: truncateName(trimmed) }))
+    } catch (err) {
+      toast.error(err instanceof OfflineError ? err.message : t("subjectItem.renameFailed"))
+    } finally {
+      setPendingAction(null)
+      setPendingName(null)
+    }
+  }
+
+  const handleToggleFavorite = async () => {
+    if (pendingAction) return
+    setPendingAction("favorite")
+    const wasFavorite = subject.isFavorite
+    try {
+      await toggleFavorite(subject.id)
+      toast.success(t(wasFavorite ? "subjectItem.favoriteRemoved" : "subjectItem.favoriteAdded"))
+    } catch (err) {
+      toast.error(err instanceof OfflineError ? err.message : t("subjectItem.favoriteFailed"))
+    } finally {
+      setPendingAction(null)
+    }
+  }
+
+  const isBusy = pendingAction !== null
+
+  const handleDelete = async () => {
+    setIsDeleting(true)
+    try {
+      await deleteSubject(subject.id)
+      setShowDeleteModal(false)
+      toast.success(t("subjectItem.deleted", { name: truncateName(subject.name) }))
+    } catch (err) {
+      toast.error(err instanceof OfflineError ? err.message : t("subjectItem.deleteFailed"))
+    } finally {
+      setIsDeleting(false)
+    }
+  }
+
+  const fileCount = (mcqSets[subject.id]?.length || 0) + (readingSets[subject.id]?.length || 0) + (listeningSets[subject.id]?.length || 0)
 
   return (
     <div
-      className={`relative group px-3 py-2 rounded-lg cursor-pointer transition-all ${
-        isActive
-          ? darkMode
-            ? "bg-blue-900 text-blue-100"
-            : "bg-blue-100 text-blue-900"
-          : darkMode
-            ? "hover:bg-slate-700 text-slate-300"
-            : "hover:bg-gray-100 text-gray-700"
+      aria-busy={isBusy || undefined}
+      className={`group relative rounded-lg transition-colors ${
+        isActive ? "bg-primary/10 text-foreground" : "text-foreground hover:bg-accent"
       }`}
-      onClick={onClick}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
-          <span className="text-lg">📁</span>
+      <div className="flex items-center gap-1 pr-1">
           {isRenaming ? (
+            <div className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2">
+            <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               autoFocus
               type="text"
@@ -60,103 +130,115 @@ export default function SubjectItem({ subject, isActive, onClick, darkMode }: Su
               onBlur={handleRename}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleRename()
-                if (e.key === "Escape") setIsRenaming(false)
+                if (e.key === "Escape") {
+                  renameDoneRef.current = true
+                  setNewName(subject.name)
+                  setIsRenaming(false)
+                }
               }}
-              onClick={(e) => e.stopPropagation()}
-              className={`flex-1 px-2 py-1 rounded text-sm ${
-                darkMode ? "bg-slate-700 text-white" : "bg-white text-gray-900 border border-gray-300"
-              }`}
+              aria-label={t("subjectItem.nameLabel")}
+              maxLength={200}
+              className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             />
-          ) : (
-            <div className="flex-1 min-w-0">
-              <p className="font-medium text-sm truncate">{subject.name}</p>
-              <p className={`text-xs ${darkMode ? "text-slate-400" : "text-gray-500"}`}>
-                {(mcqSets[subject.id]?.length || 0) + 
-                 (readingSets[subject.id]?.length || 0) + 
-                 (listeningSets[subject.id]?.length || 0)} Files
-              </p>
             </div>
+          ) : (
+            <button
+              type="button"
+              onClick={onClick}
+              aria-current={isActive ? "true" : undefined}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              {isBusy ? (
+                <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden="true" />
+              ) : (
+                <Folder
+                  className={`size-4 shrink-0 ${isActive ? "text-primary" : "text-muted-foreground"}`}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className={`block truncate text-sm font-medium ${isBusy ? "text-muted-foreground" : ""}`}>
+                  {pendingName ?? subject.name}
+                </span>
+                {isBusy ? (
+                  <span className="sr-only">
+                    {pendingAction === "rename" ? t("subjectItem.renaming") : t("subjectItem.updatingFavorites")}
+                  </span>
+                ) : null}
+                <span className="block text-xs text-muted-foreground">
+                  {t("subjectItem.fileCount", { count: fileCount })}
+                </span>
+              </span>
+            </button>
           )}
-        </div>
 
-        {/* Menu Button */}
-        <div
-          className="opacity-100"
-          onClick={(e) => {
-            e.stopPropagation()
-            setShowMenu(!showMenu)
-          }}
-        >
-          <button className={`p-1 rounded ${darkMode ? "hover:bg-slate-600" : "hover:bg-gray-200"}`}>⋯</button>
+        {/* Menu (clicks here must not select the subject) */}
+        <div onClick={(e) => e.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                disabled={isBusy}
+                aria-label={t("subjectItem.optionsFor", { name: subject.name })}
+                className="flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 md:size-8"
+              >
+                <MoreHorizontal className="size-4" aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(e) => {
+                if (keepFocusRef.current) {
+                  e.preventDefault()
+                  keepFocusRef.current = false
+                }
+              }}
+              className="w-44"
+            >
+              <DropdownMenuItem
+                onSelect={handleToggleFavorite}
+              >
+                <Star className={subject.isFavorite ? "fill-amber-400 text-amber-400" : ""} aria-hidden="true" />
+                {subject.isFavorite ? t("subjectItem.removeFavorite") : t("subjectItem.addFavorite")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={startRename}
+              >
+                <Pencil aria-hidden="true" />
+                {t("common.rename")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => setShowDeleteModal(true)}
+                variant="destructive"
+              >
+                <Trash2 aria-hidden="true" />
+                {t("common.delete")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
-      {/* Dropdown Menu */}
-      {showMenu && (
-        <div
-          className={`absolute right-0 mt-1 w-40 rounded-lg shadow-lg z-50 ${darkMode ? "bg-slate-700" : "bg-white border border-gray-200"}`}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              toggleFavorite(subject.id)
-              setShowMenu(false)
-            }}
-            className={`w-full text-left px-4 py-2 text-sm rounded-t-lg ${
-              darkMode ? "hover:bg-slate-600 text-slate-100" : "hover:bg-gray-100 text-gray-900"
-            }`}
-          >
-            {subject.isFavorite ? "⭐ Unfavorite" : "☆ Favorite"}
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              setIsRenaming(true)
-              setShowMenu(false)
-            }}
-            className={`w-full text-left px-4 py-2 text-sm ${
-              darkMode ? "hover:bg-slate-600 text-slate-100" : "hover:bg-gray-100 text-gray-900"
-            }`}
-          >
-            ✏️ Rename
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation()
-              setShowDeleteModal(true)
-              setShowMenu(false)
-            }}
-            className={`w-full text-left px-4 py-2 text-sm rounded-b-lg text-red-600 ${
-              darkMode ? "hover:bg-slate-600" : "hover:bg-gray-100"
-            }`}
-          >
-            🗑️ Delete
-          </button>
-        </div>
-      )}
-
-      <AlertDialog open={showDeleteModal} onOpenChange={setShowDeleteModal}>
-        <AlertDialogContent className={darkMode ? "bg-slate-900 border-slate-800 text-white" : ""}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Are you sure you want to delete this subject?</AlertDialogTitle>
-            <AlertDialogDescription className={darkMode ? "text-slate-400" : ""}>
-              This will permanently delete "{subject.name}" and all its MCQs, reading passages, and audio flashcards. This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className={darkMode ? "bg-slate-800 text-white border-slate-700 hover:bg-slate-700" : ""}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => deleteSubject(subject.id)}
-              className="bg-red-600 hover:bg-red-700 text-white"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <div onClick={(e) => e.stopPropagation()}>
+        <AlertDialog open={showDeleteModal} onOpenChange={(open) => !isDeleting && setShowDeleteModal(open)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t("subjectItem.deleteTitle")}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("subjectItem.deleteDescription", { name: subject.name })}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isDeleting}>
+                {t("common.cancel")}
+              </AlertDialogCancel>
+              <Button variant="destructive" onClick={handleDelete} pending={isDeleting} pendingText={t("common.deleting")}>
+                {t("subjectItem.deleteConfirm")}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
     </div>
   )
 }

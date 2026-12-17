@@ -1,12 +1,17 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useId } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { X, Plus, ChevronLeft, ChevronRight, Check, Trash } from "lucide-react";
+import { FormAlert } from "@/components/auth/form-alert";
+import { X, Plus, Trash2, Pencil, PlusCircle, ListChecks } from "lucide-react";
+import { cn } from "@/lib/utils";
 import type { ReadingPassage, ReadingQuestion } from "@/lib/types";
+import { useT } from "@/lib/i18n/client";
+import { rich } from "@/lib/i18n/rich";
+import type { MessageKey } from "@/lib/i18n/translate";
 
 interface ReadingPassageEditorProps {
   mode: "add" | "edit";
@@ -23,23 +28,42 @@ interface ReadingPassageEditorProps {
 
 const generateUniqueId = () => crypto.randomUUID();
 
+/** The three optional study tips, shown under every question. */
+const TIP_FIELDS = [
+  {
+    field: "easy",
+    label: "readingEditor.tipEasy" as MessageKey,
+    placeholder: "readingEditor.tipEasyPlaceholder" as MessageKey,
+    tone: "text-emerald-700 dark:text-emerald-400",
+  },
+  {
+    field: "keywords",
+    label: "readingEditor.tipKeywords" as MessageKey,
+    placeholder: "readingEditor.tipKeywordsPlaceholder" as MessageKey,
+    tone: "text-amber-700 dark:text-amber-400",
+  },
+  {
+    field: "memory",
+    label: "readingEditor.tipMemory" as MessageKey,
+    placeholder: "readingEditor.tipMemoryPlaceholder" as MessageKey,
+    tone: "text-blue-700 dark:text-blue-400",
+  },
+] as const;
+
 export function ReadingPassageEditor({
   mode,
   initialData,
   onSave,
   onCancel,
-  darkMode,
   passageNumber,
-  totalPassages,
-  onNext,
-  onPrevious,
-  onJumpTo,
 }: ReadingPassageEditorProps) {
+  const t = useT();
   const [header, setHeader] = useState("");
   const [content, setContent] = useState("");
   const [globalOptionsStr, setGlobalOptionsStr] = useState("");
   const [questions, setQuestions] = useState<ReadingQuestion[]>([]);
   const [error, setError] = useState("");
+  const fieldId = useId();
 
   useEffect(() => {
     if (mode === "edit" && initialData) {
@@ -61,12 +85,12 @@ export function ReadingPassageEditor({
       ...questions,
       {
         id: generateUniqueId(),
-        text: "Question with [blank]",
+        text: t("readingEditor.newQuestionText"),
         answer: "",
         options: []
       }
     ]);
-  }, [questions]);
+  }, [questions, t]);
 
   const handleRemoveQuestion = useCallback((index: number) => {
     setQuestions(questions.filter((_, i) => i !== index));
@@ -82,24 +106,24 @@ export function ReadingPassageEditor({
     setError("");
 
     if (!header.trim()) {
-      setError("Header is required");
+      setError(t("readingEditor.headerRequired"));
       return;
     }
 
     if (!content.trim()) {
-      setError("Content is required");
+      setError(t("readingEditor.contentRequired"));
       return;
     }
 
     if (questions.length === 0) {
-      setError("At least one question is required");
+      setError(t("readingEditor.questionRequired"));
       return;
     }
 
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
       if (!q.answer.trim()) {
-        setError(`Question ${i + 1} must have a correct answer`);
+        setError(t("readingEditor.answerRequired", { number: i + 1 }));
         return;
       }
     }
@@ -115,201 +139,228 @@ export function ReadingPassageEditor({
     onSave(passage);
   };
 
-  const buttonLabel = mode === "add" ? "Add Passage" : "Apply Changes";
-  const headerTitle = mode === "add" ? "Add New Passage" : `Editing Passage ${passageNumber || ""}`;
+  const buttonLabel = mode === "add" ? t("readingEditor.addPassage") : t("readingEditor.jsonApply");
+  const headerTitle = mode === "add" ? t("readingEditor.addPassageTitle") : t("readingEditor.editPassageTitle", { number: passageNumber || "" });
+  const HeaderIcon = mode === "add" ? PlusCircle : Pencil;
 
   return (
-    <Card className={`${darkMode ? "bg-slate-800 border-slate-700 text-slate-200" : "bg-white"} max-w-4xl mx-auto`}>
-      <CardHeader className="pb-6 space-y-0 border-b border-slate-700/50 mb-6">
-        <div className="flex items-start justify-between gap-4">
-          <CardTitle className={`text-xl font-semibold leading-tight ${mode === "add" ? "text-green-600" : "text-blue-600"} flex-1 min-w-0`}>
-            {headerTitle}
-          </CardTitle>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onCancel}
-            className={`h-9 w-9 p-0 flex-shrink-0 ${darkMode ? "text-slate-300 hover:bg-slate-700" : "text-gray-500 hover:bg-gray-100"}`}
+    <section
+      aria-labelledby={`${fieldId}-title`}
+      className="mx-auto w-full max-w-4xl rounded-xl border bg-card text-card-foreground shadow-sm"
+    >
+      <div className="flex items-start justify-between gap-3 border-b px-4 py-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <span
+            aria-hidden="true"
+            className={cn(
+              "flex size-9 shrink-0 items-center justify-center rounded-lg",
+              mode === "add"
+                ? "bg-success/10 text-success"
+                : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+            )}
           >
-            <X className="w-5 h-5" />
-          </Button>
+            <HeaderIcon className="size-4" />
+          </span>
+          <h2 id={`${fieldId}-title`} className="min-w-0 text-lg font-semibold leading-tight break-words">
+            {headerTitle}
+          </h2>
         </div>
-      </CardHeader>
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={onCancel}
+          aria-label={t("readingEditor.closeEditor")}
+          className="size-11 shrink-0 text-muted-foreground hover:text-foreground md:size-9"
+        >
+          <X className="size-5" aria-hidden="true" />
+        </Button>
+      </div>
 
-      <CardContent className="space-y-8">
-        <div className="space-y-3">
-          <label className="block text-sm font-semibold">Header / Title</label>
+      <div className="space-y-8 px-4 py-6 sm:px-6">
+        <div className="space-y-2">
+          <Label htmlFor={`${fieldId}-header`} className="font-semibold">{t("readingEditor.fieldTitle")}</Label>
           <Input
+            id={`${fieldId}-header`}
             value={header}
             onChange={(e) => setHeader(e.target.value)}
-            placeholder="e.g. Reading passage one"
-            className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100 placeholder:text-slate-500" : ""}
+            placeholder={t("readingEditor.fieldTitlePlaceholder")}
+            aria-invalid={error === t("readingEditor.headerRequired") ? true : undefined}
+            className="h-11 text-base md:text-sm"
           />
         </div>
 
-        <div className="space-y-3">
-          <label className="block text-sm font-semibold">Passage Content (Use [blank] if needed)</label>
+        <div className="space-y-2">
+          <Label htmlFor={`${fieldId}-content`} className="font-semibold">{t("readingEditor.fieldContent")}</Label>
+          <p id={`${fieldId}-content-hint`} className="text-sm text-muted-foreground">
+            {rich(t("readingEditor.fieldContentHint"), {
+              blank: <code className="rounded bg-muted px-1 font-mono text-foreground">[blank]</code>,
+            })}
+          </p>
           <Textarea
+            id={`${fieldId}-content`}
             value={content}
             onChange={(e) => setContent(e.target.value)}
-            placeholder="Enter the full text of the passage here..."
-            className={`resize-y min-h-[200px] text-base ${darkMode ? "bg-slate-900 border-slate-600 text-slate-100 placeholder:text-slate-500" : ""}`}
+            placeholder={t("readingEditor.fieldContentPlaceholder")}
+            aria-describedby={`${fieldId}-content-hint`}
+            aria-invalid={error === t("readingEditor.contentRequired") ? true : undefined}
+            className="min-h-[200px] resize-y text-base break-words"
             rows={8}
           />
         </div>
 
-        <div className="space-y-3">
-          <label className="block text-sm font-semibold">Global Options (Comma separated, optional)</label>
+        <div className="space-y-2">
+          <Label htmlFor={`${fieldId}-global`} className="font-semibold">
+            {t("readingEditor.fieldGlobal")} <span className="font-normal text-muted-foreground">{t("readingEditor.optional")}</span>
+          </Label>
+          <p id={`${fieldId}-global-hint`} className="text-sm text-muted-foreground">
+            {t("readingEditor.fieldGlobalHint")}
+          </p>
           <Input
+            id={`${fieldId}-global`}
             value={globalOptionsStr}
             onChange={(e) => setGlobalOptionsStr(e.target.value)}
-            placeholder="e.g. A. Research, B. Findings, C. Report"
-            className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100 placeholder:text-slate-500" : ""}
+            placeholder={t("readingEditor.fieldGlobalPlaceholder")}
+            aria-describedby={`${fieldId}-global-hint`}
+            className="h-11 text-base md:text-sm"
           />
         </div>
 
         <div className="space-y-4">
-          <div className="flex items-center justify-between border-b pb-2 border-slate-700/50">
-            <h3 className="text-lg font-bold">Questions</h3>
-            <Button size="sm" variant="outline" onClick={handleAddQuestion} className={darkMode ? "bg-slate-700 border-slate-600 text-white hover:bg-slate-600" : ""}>
-              <Plus className="w-4 h-4 mr-2" />
-              Add Question
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <h3 className="flex items-center gap-2 text-base font-semibold">
+              <ListChecks className="size-4 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+              {t("readingEditor.questionsHeading")}
+              <span className="text-sm font-normal text-muted-foreground">({questions.length})</span>
+            </h3>
+            <Button variant="outline" onClick={handleAddQuestion} className="h-11 md:h-9">
+              <Plus aria-hidden="true" />
+              {t("readingEditor.addQuestion")}
             </Button>
           </div>
-          
-          <div className="space-y-6">
-            {questions.map((q, index) => (
-              <Card key={q.id} className={`${darkMode ? "bg-slate-750 border-slate-700" : "bg-gray-50 border-gray-200"}`}>
-                <CardContent className="p-4 space-y-4">
-                  <div className="flex justify-between items-center">
-                    <h4 className="font-semibold">Question {index + 1}</h4>
-                    <Button variant="ghost" size="sm" onClick={() => handleRemoveQuestion(index)} className="text-red-500 hover:bg-red-50 hover:text-red-600">
-                      <Trash className="w-4 h-4" />
+
+          <div className="space-y-4">
+            {questions.map((q, index) => {
+              const qId = `${fieldId}-q${index}`;
+              return (
+                <div
+                  key={q.id}
+                  role="group"
+                  aria-labelledby={`${qId}-title`}
+                  className="min-w-0 space-y-4 rounded-lg border bg-muted/40 p-3 sm:p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 id={`${qId}-title`} className="text-sm font-semibold">{t("readingEditor.questionNumber", { number: index + 1 })}</h4>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => handleRemoveQuestion(index)}
+                      aria-label={t("readingEditor.removeQuestionNumber", { number: index + 1 })}
+                      title={t("readingEditor.removeQuestion")}
+                      className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-9"
+                    >
+                      <Trash2 aria-hidden="true" />
                     </Button>
                   </div>
-                  
+
                   <div className="space-y-2">
-                    <label className="text-xs font-semibold">Question Text (Use [blank] for fill-in-the-blank, omit for standard MCQ)</label>
+                    <Label htmlFor={`${qId}-text`} className="text-xs font-semibold">
+                      {t("readingEditor.fieldQuestionText")}
+                    </Label>
                     <Input
+                      id={`${qId}-text`}
                       value={q.text}
                       onChange={(e) => updateQuestion(index, "text", e.target.value)}
-                      placeholder="e.g. The answer is [blank]. Or a standard question."
-                      className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100" : ""}
+                      placeholder={t("readingEditor.fieldQuestionTextPlaceholder")}
+                      aria-describedby={`${qId}-text-hint`}
+                      className="h-11 bg-background text-base md:text-sm"
                     />
+                    <p id={`${qId}-text-hint`} className="text-xs text-muted-foreground">
+                      {t("readingEditor.fieldQuestionTextHint")}
+                    </p>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-2">
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Easy Tip</label>
-                      <Textarea
-                        value={q.easy || ""}
-                        onChange={(e) => updateQuestion(index, "easy", e.target.value)}
-                        placeholder="Simple explanation..."
-                        rows={2}
-                        className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100" : ""}
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor={`${qId}-answer`} className="text-xs font-semibold">
+                        {t("readingEditor.fieldAnswer")}
+                      </Label>
+                      <Input
+                        id={`${qId}-answer`}
+                        value={q.answer}
+                        onChange={(e) => updateQuestion(index, "answer", e.target.value)}
+                        placeholder={t("readingEditor.fieldAnswerPlaceholder")}
+                        aria-invalid={error === t("readingEditor.answerRequired", { number: index + 1 }) ? true : undefined}
+                        className="h-11 border-success/60 bg-background text-base md:text-sm"
                       />
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-amber-600 dark:text-amber-400">Key Words</label>
-                      <Textarea
-                        value={q.keywords || ""}
-                        onChange={(e) => updateQuestion(index, "keywords", e.target.value)}
-                        placeholder="Important keywords..."
-                        rows={2}
-                        className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100" : ""}
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-blue-600 dark:text-blue-400">Memory Tip</label>
-                      <Textarea
-                        value={q.memory || ""}
-                        onChange={(e) => updateQuestion(index, "memory", e.target.value)}
-                        placeholder="Memory trick..."
-                        rows={2}
-                        className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100" : ""}
+
+                    <div className="space-y-2">
+                      <Label htmlFor={`${qId}-options`} className="text-xs font-semibold">
+                        {t("readingEditor.fieldOptions")} <span className="font-normal text-muted-foreground">{t("readingEditor.fieldOptionsHint")}</span>
+                      </Label>
+                      <Input
+                        id={`${qId}-options`}
+                        value={q.options ? q.options.join(", ") : ""}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateQuestion(index, "options", val.trim() ? val.split(",").map(s => s.trim()).filter(Boolean) : undefined);
+                        }}
+                        placeholder={t("readingEditor.fieldOptionsPlaceholder")}
+                        className="h-11 bg-background text-base md:text-sm"
                       />
                     </div>
                   </div>
 
-                  <div className="space-y-2">
-                    <label className="text-xs font-semibold">Correct Answer</label>
-                    <Input
-                      value={q.answer}
-                      onChange={(e) => updateQuestion(index, "answer", e.target.value)}
-                      placeholder="e.g. unique"
-                      className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100 border-green-600" : "border-green-500"}
-                    />
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                    {TIP_FIELDS.map((tip) => (
+                      <div key={tip.field} className="space-y-1.5">
+                        <Label htmlFor={`${qId}-${tip.field}`} className={cn("text-xs font-semibold", tip.tone)}>
+                          {t(tip.label)}
+                        </Label>
+                        <Textarea
+                          id={`${qId}-${tip.field}`}
+                          value={q[tip.field] || ""}
+                          onChange={(e) => updateQuestion(index, tip.field, e.target.value)}
+                          placeholder={t(tip.placeholder)}
+                          rows={2}
+                          className="bg-background text-base break-words md:text-sm"
+                        />
+                      </div>
+                    ))}
                   </div>
-
-                  <div className="space-y-2">
-                    <label className="text-xs font-semibold">Dropdown Options (Comma separated, optional)</label>
-                    <Input
-                      value={q.options ? q.options.join(", ") : ""}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        updateQuestion(index, "options", val.trim() ? val.split(",").map(s => s.trim()).filter(Boolean) : undefined);
-                      }}
-                      placeholder="e.g. temporary, contract, permanent"
-                      className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100" : ""}
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-2">
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">Easy Tip</label>
-                      <Textarea
-                        value={q.easy || ""}
-                        onChange={(e) => updateQuestion(index, "easy", e.target.value)}
-                        placeholder="Simple explanation..."
-                        rows={2}
-                        className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100" : ""}
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-amber-600 dark:text-amber-400">Key Words</label>
-                      <Textarea
-                        value={q.keywords || ""}
-                        onChange={(e) => updateQuestion(index, "keywords", e.target.value)}
-                        placeholder="Important keywords..."
-                        rows={2}
-                        className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100" : ""}
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-blue-600 dark:text-blue-400">Memory Tip</label>
-                      <Textarea
-                        value={q.memory || ""}
-                        onChange={(e) => updateQuestion(index, "memory", e.target.value)}
-                        placeholder="Memory trick..."
-                        rows={2}
-                        className={darkMode ? "bg-slate-900 border-slate-600 text-slate-100" : ""}
-                      />
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
+                </div>
+              );
+            })}
             {questions.length === 0 && (
-              <p className="text-sm text-center text-slate-400 py-4">No questions added yet.</p>
+              <div className="rounded-lg border border-dashed px-4 py-6 text-center">
+                <p className="text-sm font-medium">{t("readingEditor.noQuestionsTitle")}</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {t("readingEditor.noQuestionsBody")}
+                </p>
+              </div>
             )}
           </div>
         </div>
 
-        {error && (
-          <div className={`p-4 rounded-lg text-sm font-medium ${darkMode ? "bg-red-900/30 border border-red-800 text-red-300" : "bg-red-50 border border-red-200 text-red-700"}`}>
-            {error}
-          </div>
-        )}
+        {error && <FormAlert>{error}</FormAlert>}
 
-        <div className="flex gap-3 pt-4 border-t border-slate-700/50">
-          <Button onClick={handleSubmit} className={`flex-1 h-11 text-base font-semibold ${mode === "add" ? "bg-green-600 hover:bg-green-700" : "bg-blue-600 hover:bg-blue-700"} text-white shadow-lg`}>
+        <div className="flex flex-col-reverse gap-3 border-t pt-6 sm:flex-row">
+          <Button variant="outline" onClick={onCancel} className="h-11 flex-1 text-base font-semibold">
+            {t("common.cancel")}
+          </Button>
+          <Button
+            onClick={handleSubmit}
+            className={cn(
+              "h-11 flex-1 text-base font-semibold",
+              mode === "add"
+                ? "bg-green-700 text-white hover:bg-green-800"
+                : "bg-emerald-700 text-white hover:bg-emerald-800"
+            )}
+          >
             {buttonLabel}
           </Button>
-          <Button variant="outline" onClick={onCancel} className={`flex-1 h-11 text-base font-semibold ${darkMode ? "bg-slate-700 border-slate-600 hover:bg-slate-600 text-slate-200" : "border-gray-300 hover:bg-gray-50"}`}>
-            Cancel
-          </Button>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
