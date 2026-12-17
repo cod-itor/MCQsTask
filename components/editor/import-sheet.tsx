@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Button } from "@/components/ui/button";
 import { ImportFormatHelp } from "@/components/how-to-import-modal";
 import { ImportChoices, type ImportBehavior } from "@/components/MCQEditorPage/import-behavior-modal";
+import { CreateWithAI, ImportStartChoices, kindForCategory, type ImportFlow } from "@/components/ai-import/create-with-ai";
 import { cn } from "@/lib/utils";
 import { useT } from "@/lib/i18n/client";
 
@@ -23,10 +24,14 @@ interface ImportSheetProps {
   formatCount?: (n: number) => string;
   onConfirm: (behavior: ImportBehavior, newSetName?: string) => Promise<void> | void;
   onDiscardPending: () => void;
+  /** Open straight into "Create with AI" or "Paste your questions" (default: the choices). */
+  initialFlow?: ImportFlow;
 }
 
 const isJsonFile = (file: File) =>
   file.name.toLowerCase().endsWith(".json") || file.type === "application/json";
+/** Plain text files go to "Paste your questions", which reads the same simple format. */
+const isTextFile = (file: File) => /\.(txt|md|markdown)$/i.test(file.name) || file.type === "text/plain";
 
 /**
  * One panel for importing: drop or choose a JSON file, see the expected format
@@ -42,6 +47,7 @@ export function ImportSheet({
   formatCount,
   onConfirm,
   onDiscardPending,
+  initialFlow,
 }: ImportSheetProps) {
   const t = useT();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -49,9 +55,23 @@ export function ImportSheet({
   const [reading, setReading] = useState(false);
   const hintId = useId();
   const hasPending = pendingItems.length > 0;
+  const [flow, setFlow] = useState<{ type: ImportFlow; text?: string } | null>(
+    open && initialFlow ? { type: initialFlow } : null
+  );
+
+  // Each time the panel opens, start from the choices (or the requested flow).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setFlow(initialFlow ? { type: initialFlow } : null);
+  }
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
+    if (isTextFile(file)) {
+      setFlow({ type: "paste", text: await file.text() });
+      return;
+    }
     if (!isJsonFile(file)) {
       toast.error(t("editorUi.onlyJson"));
       return;
@@ -85,6 +105,18 @@ export function ImportSheet({
         </SheetHeader>
 
         <div className="space-y-6 p-4">
+          {/* Kept mounted (hidden) under the choices, so "Choose another file" returns to the pasted text. */}
+          {flow && (
+            <div hidden={hasPending}>
+              <CreateWithAI
+                kind={kindForCategory(category)}
+                flow={flow.type}
+                initialText={flow.text}
+                onImport={(file) => handleFile(file)}
+                onExit={() => setFlow(null)}
+              />
+            </div>
+          )}
           {hasPending ? (
             <ImportChoices
               active={hasPending}
@@ -95,12 +127,14 @@ export function ImportSheet({
               onDone={() => onOpenChange(false)}
               onCancel={onDiscardPending}
             />
-          ) : (
+          ) : flow ? null : (
             <>
+              <ImportStartChoices onChoose={(type) => setFlow({ type })} />
+              <p className="text-sm font-semibold text-muted-foreground">{t("aiImport.orFile")}</p>
               <input
                 ref={inputRef}
                 type="file"
-                accept=".json,application/json"
+                accept=".json,application/json,.txt,.md,text/plain"
                 className="hidden"
                 tabIndex={-1}
                 aria-hidden="true"

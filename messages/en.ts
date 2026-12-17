@@ -18,6 +18,7 @@ import { review } from "./en/review"
 import { share } from "./en/share"
 import { save } from "./en/save"
 import { workspace } from "./en/workspace"
+import { aiImport } from "./en/aiImport"
 
 export const en = {
   ...common,
@@ -33,6 +34,7 @@ export const en = {
   ...share,
   ...save,
   ...workspace,
+  ...aiImport,
 }
 
 export type MessageKey = keyof typeof en

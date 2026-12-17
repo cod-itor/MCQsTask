@@ -11,7 +11,7 @@ export const workspace: Record<keyof typeof en, string> = {
   "editorUi.viewJson": "JSON",
   "editorUi.switchToVisual": "ប្តូរទៅកម្មវិធីកែសម្រួលរូបភាព",
   "editorUi.switchToJson": "ប្តូរទៅកម្មវិធីកែសម្រួល JSON",
-  "editorUi.importMenu": "នាំចូលឯកសារ JSON…",
+  "editorUi.importMenu": "បង្កើតដោយ AI ឬនាំចូល…",
   "editorUi.loadingContent": "កំពុងផ្ទុកឯកសារនេះ…",
 
   // List and detail
@@ -57,8 +57,8 @@ export const workspace: Record<keyof typeof en, string> = {
   "editorUi.tipMemoryPlaceholder": "វិធីងាយៗដើម្បីចងចាំ…",
 
   // Import panel
-  "editorUi.importTitle": "នាំចូលឯកសារ JSON",
-  "editorUi.importDescription": "ទម្លាក់ ឬជ្រើសឯកសារ។ គ្មានអ្វីត្រូវបានរក្សាទុករហូតដល់អ្នកចុច រក្សាទុក។",
+  "editorUi.importTitle": "បន្ថែមសំណួរ",
+  "editorUi.importDescription": "ឱ្យ AI សរសេរ បិទភ្ជាប់សំណួររបស់អ្នក ឬនាំចូលឯកសារ។ គ្មានអ្វីត្រូវបានរក្សាទុករហូតដល់អ្នកចុច រក្សាទុក។",
   "editorUi.dropHere": "ទម្លាក់ឯកសារ .json នៅទីនេះ",
   "editorUi.dropActive": "ទម្លាក់ដើម្បីនាំចូល",
   "editorUi.dropOr": "ឬ",

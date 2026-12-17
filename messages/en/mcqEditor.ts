@@ -10,7 +10,7 @@ export const mcqEditor = {
   "mcqEditor.backToDashboard": "Back to dashboard",
   "mcqEditor.emptyTitle": "No questions yet",
   "mcqEditor.emptyBody": "Import a JSON file, add questions one by one, or load an example to see the format.",
-  "mcqEditor.importJsonFile": "Import JSON file",
+  "mcqEditor.importJsonFile": "Create with AI or import",
   "mcqEditor.addManually": "Add manually",
   "mcqEditor.loadExample": "Load example",
   "mcqEditor.addQuestion": "Add question",
