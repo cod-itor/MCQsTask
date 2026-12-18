@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ClipboardPaste, Copy, ExternalLink, Info, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Copy, ExternalLink, Info } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,12 +23,8 @@ import {
 } from "@/lib/import/prompt";
 import { PasteStep } from "./paste-step";
 
-export type ImportFlow = "ai" | "paste";
-
-/** Maps the editors' category names to the importer's kinds. */
-export function kindForCategory(category: "mcq" | "reading" | "Audio Flashcard"): ImportKind {
-  return category === "Audio Flashcard" ? "listening" : category;
-}
+import type { ImportFlow } from "./start-choices";
+export { ImportStartChoices, kindForCategory, type ImportFlow } from "./start-choices";
 
 interface CreateWithAIProps {
   kind: ImportKind;
@@ -36,6 +32,10 @@ interface CreateWithAIProps {
   flow: ImportFlow;
   /** Text to start the paste step with (e.g. a dropped .txt file). */
   initialText?: string;
+  /** A PDF, Word, text or JSON file to read first (e.g. dropped on the import panel). */
+  initialFile?: File;
+  /** Switches between the two flows (e.g. a scanned PDF → "Create with AI"). */
+  onSwitchFlow?: (flow: ImportFlow) => void;
   /** Receives the validated items as a JSON file; hand it to the editor's file import. */
   onImport: (file: File) => Promise<void> | void;
   /** Leaves the flow (back to the import choices). */
@@ -118,7 +118,15 @@ async function copyText(text: string): Promise<boolean> {
  * ChatGPT / Claude / Gemini, 3. paste the answer, check it and add it.
  * With flow="paste" it is just step 3, for questions from Word or Google Docs.
  */
-export function CreateWithAI({ kind, flow, initialText, onImport, onExit }: CreateWithAIProps) {
+export function CreateWithAI({
+  kind,
+  flow,
+  initialText,
+  initialFile,
+  onImport,
+  onExit,
+  onSwitchFlow,
+}: CreateWithAIProps) {
   const t = useT();
   const [step, setStep] = useState<1 | 2 | 3>(flow === "paste" ? 3 : 1);
   const [mode, setMode] = useState<PromptMode>("generate");
@@ -371,52 +379,16 @@ export function CreateWithAI({ kind, flow, initialText, onImport, onExit }: Crea
         </div>
       )}
 
-      {step === 3 && <PasteStep kind={kind} source={flow} initialText={initialText} onImport={onImport} />}
+      {step === 3 && (
+        <PasteStep
+          kind={kind}
+          source={flow}
+          initialText={initialText}
+          initialFile={initialFile}
+          onImport={onImport}
+          onUseAi={flow === "paste" && onSwitchFlow ? () => onSwitchFlow("ai") : undefined}
+        />
+      )}
     </section>
-  );
-}
-
-/** The two big entry cards shown at the top of the import panel. */
-export function ImportStartChoices({ onChoose }: { onChoose: (flow: ImportFlow) => void }) {
-  const t = useT();
-  const cards = [
-    {
-      flow: "ai" as const,
-      icon: Sparkles,
-      title: t("aiImport.entryTitle"),
-      body: t("aiImport.entryBody"),
-      tone: "bg-gradient-to-br from-violet-500/15 to-blue-500/10 text-violet-700 dark:text-violet-300",
-    },
-    {
-      flow: "paste" as const,
-      icon: ClipboardPaste,
-      title: t("aiImport.pasteTitle"),
-      body: t("aiImport.pasteBody"),
-      tone: "bg-primary/10 text-primary dark:text-blue-400",
-    },
-  ];
-  return (
-    <div className="grid gap-2">
-      {cards.map(({ flow, icon: Icon, title, body, tone }) => (
-        <button
-          key={flow}
-          type="button"
-          onClick={() => onChoose(flow)}
-          className={cn(
-            "flex w-full items-start gap-3 rounded-xl border bg-background p-4 text-left transition-colors outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50",
-            flow === "ai" && "border-violet-500/40"
-          )}
-        >
-          <span aria-hidden="true" className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl", tone)}>
-            <Icon className="size-5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block font-semibold">{title}</span>
-            <span className="mt-0.5 block text-sm text-pretty text-muted-foreground">{body}</span>
-          </span>
-          <ArrowRight className="mt-3 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        </button>
-      ))}
-    </div>
   );
 }

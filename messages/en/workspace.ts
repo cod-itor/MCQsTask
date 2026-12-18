@@ -57,12 +57,12 @@ export const workspace = {
   // Import panel
   "editorUi.importTitle": "Add questions",
   "editorUi.importDescription": "Let AI write them, paste your own, or import a file. Nothing is saved until you press Save.",
-  "editorUi.dropHere": "Drop a .json file here",
+  "editorUi.dropHere": "Drop a PDF, Word, Excel, PowerPoint, text or JSON file",
   "editorUi.dropActive": "Drop to import",
   "editorUi.dropOr": "or",
   "editorUi.chooseFile": "Choose file",
   "editorUi.readingFile": "Reading file…",
-  "editorUi.onlyJson": "Please choose a .json file.",
+  "editorUi.onlyJson": "Please choose a PDF, Word, OpenDocument, RTF, PowerPoint, Excel, CSV, text or JSON file.",
   "editorUi.formatHeading": "What the file should look like",
   "editorUi.chooseAnotherFile": "Choose another file",
 

@@ -23,6 +23,7 @@ import type {
   NumberingReport,
   ParseResult,
   ReadingDraft,
+  SkippedItem,
   WarningCode,
 } from "./types"
 import { looseText } from "./text-utils"
@@ -49,6 +50,8 @@ export interface PartsResult<K extends ImportKind> {
   numbering: NumberingReport
   /** Items whose text exactly repeats an earlier one (e.g. the same part pasted twice). */
   duplicateCount: number
+  /** Items that aren't multiple choice, left out (MCQ only). */
+  skipped: SkippedItem[]
 }
 
 /** Reads several pastes (an AI's answer in parts) as one list. */
@@ -56,11 +59,13 @@ export function parseParts<K extends ImportKind>(kind: K, parts: readonly string
   const items: DraftByKind[K][] = []
   const warnings = new Set<WarningCode>()
   const perPart: number[] = []
+  const skipped: SkippedItem[] = []
   const filled = parts.filter((p) => p.trim() !== "")
   for (const part of filled) {
     const r = parseImport(kind, part)
     items.push(...r.items)
     perPart.push(r.items.length)
+    if (r.skipped) skipped.push(...r.skipped)
     for (const w of r.warnings) warnings.add(w)
   }
   if (filled.length === 0) warnings.add("empty")
@@ -75,6 +80,7 @@ export function parseParts<K extends ImportKind>(kind: K, parts: readonly string
     perPart,
     numbering: numberingReport(numbersOf(kind, items)),
     duplicateCount: findDuplicates(kind, items).length,
+    skipped,
   }
 }
 
@@ -187,7 +193,9 @@ export function withMcqAnswer(draft: McqDraft, answer: number): McqDraft {
   return {
     ...draft,
     answer,
-    problems: draft.problems.filter((p) => p.code !== "noAnswer" && p.code !== "answerUnmatched"),
+    problems: draft.problems.filter(
+      (p) => p.code !== "noAnswer" && p.code !== "answerUnmatched" && p.code !== "multipleAnswers" && p.code !== "ambiguousMarks"
+    ),
   }
 }
 

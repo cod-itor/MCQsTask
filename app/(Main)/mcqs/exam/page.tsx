@@ -7,7 +7,7 @@ import ExamSetup from "@/components/pages/exam-setup";
 import ExamTest from "@/components/pages/exam-test";
 import type { ExamState } from "@/lib/types";
 import { useDarkMode } from "@/lib/dark-mode-context";
-import { shuffleArray } from "@/lib/shuffle";
+import { mixOptionOrder, shuffleArray } from "@/lib/shuffle";
 
 export default function ExamPage() {
   const router = useRouter();
@@ -30,8 +30,8 @@ export default function ExamPage() {
     } = {};
 
     selectedMcqs.forEach((question, qIndex) => {
-      const indices = question.opts.map((_, i) => i);
-      const shuffledIndices = shuffleArray(indices);
+      // "All of the above"-type options keep their place.
+      const shuffledIndices = mixOptionOrder(question.opts);
       shuffledOptions[qIndex] = {
         shuffled: shuffledIndices.map((i) => question.opts[i]),
         mapping: shuffledIndices,

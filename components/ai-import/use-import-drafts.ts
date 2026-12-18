@@ -59,10 +59,14 @@ function writeStored(key: string, parts: string[]) {
  * Pasted parts → parsed drafts (debounced, so typing never waits on parsing) →
  * the user's fixes applied. Parts are kept for the tab session in case the panel closes.
  */
-export function useImportDrafts<K extends ImportKind>(kind: K, mode: string, initialText?: string) {
+/**
+ * `fresh`: start empty instead of restoring the saved parts (a file was just dropped,
+ * so earlier, never-added text must not be mixed in).
+ */
+export function useImportDrafts<K extends ImportKind>(kind: K, mode: string, initialText?: string, fresh = false) {
   const key = storageKey(kind, mode);
   const [parts, setParts] = useState<string[]>(() =>
-    initialText ? [initialText] : (readStored(key) ?? [""])
+    initialText ? [initialText] : fresh ? [""] : (readStored(key) ?? [""])
   );
   // The parsed result and the parts it was parsed from (parsing = they differ).
   const [parsed, setParsed] = useState<{ parts: string[]; result: PartsResult<K> }>(() => ({

@@ -24,6 +24,9 @@ const LIST_KEYS = [
   "passages",
   "readings",
   "results",
+  "terms",
+  "cards",
+  "entries",
 ]
 
 /** True when the text looks like it is meant to be JSON (a fence tagged json, or starts with [ / {). */
@@ -110,8 +113,8 @@ function tryParse(s: string): { ok: true; value: unknown } | { ok: false } {
   }
 }
 
-/** Turns whatever was parsed into a list of items. */
-function toItems(value: unknown): unknown[] | null {
+/** Turns whatever was parsed into a list of items (looking up to three wrappers deep). */
+function toItems(value: unknown, depth = 0): unknown[] | null {
   if (Array.isArray(value)) {
     // [[...]] → [...]
     if (value.length === 1 && Array.isArray(value[0])) return value[0]
@@ -122,6 +125,14 @@ function toItems(value: unknown): unknown[] | null {
     for (const key of LIST_KEYS) {
       const found = Object.keys(obj).find((k) => k.toLowerCase() === key)
       if (found && Array.isArray(obj[found])) return obj[found] as unknown[]
+    }
+    // { "data": { "questions": [...] } }, { "form": { "items": [...] } }
+    if (depth < 3) {
+      const nested = Object.values(obj).filter((v) => v && typeof v === "object" && !Array.isArray(v))
+      for (const v of nested) {
+        const inner = toItems(v, depth + 1)
+        if (inner && inner.length > 0 && inner !== null && !(inner.length === 1 && inner[0] === v)) return inner
+      }
     }
     // Any single array property: { "Chapter 1": [...] }
     const arrays = Object.values(obj).filter(Array.isArray)

@@ -13,7 +13,7 @@ import {
 import { QuestionEditor } from "@/components/MCQEditorPage/question-editor";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { MCQ } from "@/lib/types";
-import { shuffleArray } from "@/lib/shuffle";
+import { mixOptionOrder, shuffleArray } from "@/lib/shuffle";
 import {
   ChevronLeft,
   ChevronRight,
@@ -98,7 +98,8 @@ const toDisplayQuestion = (q: MCQ, mixOptions: boolean, srcIndex: number): Shuff
   const tips = { easy: q.easy, keywords: q.keywords, memory: q.memory };
   if (mixOptions) {
     // Create array of [option, originalIndex] pairs
-    const shuffledOptions = shuffleArray(q.opts.map((opt, idx) => ({ opt, idx })));
+    // "All of the above"-type options keep their place.
+    const shuffledOptions = mixOptionOrder(q.opts).map((idx) => ({ opt: q.opts[idx], idx }));
     return {
       id: q.id,
       srcIndex,

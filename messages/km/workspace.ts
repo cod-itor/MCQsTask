@@ -59,12 +59,12 @@ export const workspace: Record<keyof typeof en, string> = {
   // Import panel
   "editorUi.importTitle": "បន្ថែមសំណួរ",
   "editorUi.importDescription": "ឱ្យ AI សរសេរ បិទភ្ជាប់សំណួររបស់អ្នក ឬនាំចូលឯកសារ។ គ្មានអ្វីត្រូវបានរក្សាទុករហូតដល់អ្នកចុច រក្សាទុក។",
-  "editorUi.dropHere": "ទម្លាក់ឯកសារ .json នៅទីនេះ",
+  "editorUi.dropHere": "ទម្លាក់ឯកសារ PDF, Word, Excel, PowerPoint, អត្ថបទ ឬ JSON",
   "editorUi.dropActive": "ទម្លាក់ដើម្បីនាំចូល",
   "editorUi.dropOr": "ឬ",
   "editorUi.chooseFile": "ជ្រើសឯកសារ",
   "editorUi.readingFile": "កំពុងអានឯកសារ…",
-  "editorUi.onlyJson": "សូមជ្រើសឯកសារ .json។",
+  "editorUi.onlyJson": "សូមជ្រើសឯកសារ PDF, Word, OpenDocument, RTF, PowerPoint, Excel, CSV, អត្ថបទ ឬ JSON។",
   "editorUi.formatHeading": "ទម្រង់ឯកសារដែលត្រូវការ",
   "editorUi.chooseAnotherFile": "ជ្រើសឯកសារផ្សេង",
 

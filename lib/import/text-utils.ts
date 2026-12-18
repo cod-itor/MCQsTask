@@ -25,12 +25,20 @@ export function indexLetter(i: number): string {
   return LATIN[i] ?? String(i + 1)
 }
 
-/** Tidies the whole paste: line endings, invisible characters, odd spaces. */
+const LIGATURES: Record<string, string> = { "\uFB00": "ff", "\uFB01": "fi", "\uFB02": "fl", "\uFB03": "ffi", "\uFB04": "ffl", "\uFB05": "st", "\uFB06": "st" }
+
+/**
+ * Tidies the whole paste: line endings, invisible characters (zero-width, BOM, soft
+ * hyphens), odd spaces, ligatures (ﬁ ﬂ) and smart quotes.
+ */
 export function normalizePaste(raw: string): string {
   return (raw ?? "")
-    .replace(/\r\n?/g, "\n")
-    .replace(/[​‌‍⁠﻿]/g, "")
-    .replace(/[   　]/g, " ")
+    .replace(/\r\n?|[\u2028\u2029\u0085]/g, "\n")
+    .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00AD]/g, "")
+    .replace(/[\u00A0\u2007\u202F\u3000\u2000-\u200A]/g, " ")
+    .replace(/[\uFB00-\uFB06]/g, (c) => LIGATURES[c] ?? c)
+    .replace(/[\u201C\u201D\u201E\u201F\u2033]/g, '"')
+    .replace(/[\u2018\u2019\u201A\u201B\u2032]/g, "'")
     .replace(/\t/g, " ")
 }
 
@@ -39,16 +47,18 @@ export function normalizePaste(raw: string): string {
  * headings, quotes, bullets, and bold/italic markers. Returns the cleaned line and
  * whether the whole line was bold (AIs often bold the correct option).
  */
-export function cleanLine(line: string): { text: string; bold: boolean } {
+export function cleanLine(line: string): { text: string; bold: boolean; bullet: boolean } {
   let s = line.trim()
   s = s.replace(/^#{1,6}\s+/, "") // headings
   s = s.replace(/^>\s?/, "") // quotes
-  s = s.replace(/^[-•·▪●◦]\s+/, "") // bullets (not "*": it can mark the correct option)
+  // Bullets (not "*": it can mark the correct option). Remembered: bulleted lines under a question are options.
+  const bullet = /^(?:\*\*)?[-•·▪●◦○■□➢➤►▸‣⁃]\s+/.test(s)
+  s = s.replace(/^(\*\*)?[-•·▪●◦○■□➢➤►▸‣⁃]\s+/, "$1")
   const bold = /^(\*\*|__)\S.*\S(\*\*|__)\s*[✓✔✅]?$/.test(s) && !/^_{3,}|_{3,}$/.test(s)
   s = s.replace(/\*\*/g, "").replace(/(^|[\s(])__(?=\S)(.+?)(?<=\S)__(?=$|[\s).,:;!?])/g, "$1$2")
   // Single-asterisk emphasis around the whole line: *text*
   if (/^\*[^*\s].*[^*\s]\*$/.test(s) && !/^\*\s*[A-Ha-h][).]/.test(s)) s = s.slice(1, -1)
-  return { text: s.trim(), bold }
+  return { text: s.replace(/ {2,}/g, " ").trim(), bold, bullet }
 }
 
 /** Removes code fences (```lang … ```) but keeps what's inside. */
@@ -94,6 +104,7 @@ function labelRegex(labels: readonly string[]): RegExp {
 export const LABELS = {
   answer: [
     "correct\\s+answers?",
+    "correct\\s+(?:option|choice)",
     "right\\s+answer",
     "answer\\s+key",
     "answers?",
@@ -103,30 +114,71 @@ export const LABELS = {
     "ចម្លើយត្រឹមត្រូវ",
     "ចម្លើយ",
   ],
-  explanation: ["explanations?", "explain", "reason", "why", "rationale", "ការពន្យល់", "ពន្យល់"],
+  explanation: [
+    "explanations?",
+    "explain",
+    "reasons?",
+    "why",
+    "rationale",
+    "justification",
+    "solution",
+    "notes?",
+    "exp",
+    "ការពន្យល់",
+    "ពន្យល់",
+    "ហេតុផល",
+  ],
   tip: ["easy\\s+explanation", "simple\\s+explanation", "tips?", "easy", "hint", "គន្លឹះ"],
   keywords: ["key\\s*words?", "ពាក្យគន្លឹះ"],
   memory: ["memory\\s+tip", "memory\\s+trick", "memory", "mnemonic", "remember", "ចំណាំ"],
 } as const
 
-/** Question number at the start of a line: "1.", "1)", "Q1:", "Question 1 -", "សំណួរទី ១". */
+/** Question number at the start of a line: "1.", "1)", "Q1:", "Q.1", "#1", "Question 1 -", "សំណួរទី ១". */
 const QUESTION_START = new RegExp(
   [
-    // Q1 / Question 1 / សំណួរទី១, then an optional separator
-    "^(?:q|question|សំណួរ(?:ទី)?)\\s*\\.?\\s*([0-9០-៩]{1,3})\\s*(?:[.)\\]:：៖\\-–—]\\s*)?(.*)$",
+    // Q1 / Q.1 / Question 1 / No. 1 / Item 1 / #1 / សំណួរទី១, then an optional separator
+    "^(?:q|ques|question|no|item|#|សំណួរ(?:ទី)?)\\s*[.#]?\\s*([0-9០-៩]{1,4})\\s*([.)\\]:：៖\\-–—])?\\s*(.*)$",
     // 1. / 1) / (1) / 1: / 1 - / ១.
-    "^\\(?([0-9០-៩]{1,3})\\s*[.)\\]:：៖\\-–—](?!\\d)\\s*(.*)$",
+    "^\\(?([0-9០-៩]{1,4})\\s*([.)\\]:：៖\\-–—])(?!\\d)\\s*(.*)$",
   ].join("|"),
   "iu"
 )
 
-/** A numbered question start, or null. */
-export function matchQuestionStart(line: string): { number: number; text: string } | null {
+/** A numbered question start, or null. `sep` is the character after the number ("." or ")"…), "" for "Q1". */
+export function matchQuestionStart(line: string): { number: number; text: string; sep: string } | null {
   const m = line.match(QUESTION_START)
   if (!m) return null
-  const num = m[1] ?? m[3]
-  const text = (m[2] ?? m[4] ?? "").trim()
-  return { number: Number(toAsciiDigits(num)), text }
+  if (m[1] !== undefined) return { number: Number(toAsciiDigits(m[1])), text: (m[3] ?? "").trim(), sep: "" }
+  const sep = m[0].startsWith("(") ? "()" : (m[5] ?? "")
+  return { number: Number(toAsciiDigits(m[4])), text: (m[6] ?? "").trim(), sep }
+}
+
+/** "1) Berlin" / "(2) Paris" / "3. Rome": a numbered line that may be an option (1–8). */
+export function matchNumberedLine(line: string): { n: number; sep: string; text: string } | null {
+  const m = line.match(/^(\()?([1-8១-៨])\s*([.)\]])\s+(\S.*)$/u)
+  if (!m) return null
+  return { n: Number(toAsciiDigits(m[2])), sep: m[1] ? "()" : m[3], text: m[4].trim() }
+}
+
+const ROMAN = ["i", "ii", "iii", "iv", "v", "vi"]
+/** "i) text", "(ii) text", "iv. text": roman-numbered options. */
+export function matchRomanOption(line: string): { index: number; text: string } | null {
+  const m = line.match(/^\(?(i{1,3}|iv|v|vi)\s*[).]\s+(\S.*)$/i)
+  if (!m) return null
+  return { index: ROMAN.indexOf(m[1].toLowerCase()), text: m[2].trim() }
+}
+
+/**
+ * "A, C", "A and C", "B & D", "1,3": more than one correct answer (the app keeps one).
+ * Returns the 0-based indexes, or null when the answer names a single option.
+ */
+export function multipleAnswerIndexes(raw: string, optionCount: number): number[] | null {
+  const s = toAsciiDigits(raw.trim()).replace(/[()[\]]/g, "")
+  if (!/^[A-Ha-h1-8](?:\s*(?:,|&|\+|\/|;|and|or|និង)\s*[A-Ha-h1-8])+\.?$/u.test(s)) return null
+  const parts = s.split(/\s*(?:,|&|\+|\/|;|and|or|និង)\s*/u).map((p) => p.replace(/\.$/, ""))
+  const idx = parts.map((p) => (/\d/.test(p) ? Number(p) - 1 : letterIndex(p)))
+  if (idx.some((i) => i < 0 || i >= Math.max(optionCount, 2))) return null
+  return [...new Set(idx)].length > 1 ? [...new Set(idx)] : null
 }
 
 const CORRECT_MARK = /\s*(?:[✓✔✅☑]|\(correct\)|\[correct\]|\(✓\)|←\s*correct|<-+\s*correct|\(ត្រឹមត្រូវ\)|\*)\s*$/iu
