@@ -25,12 +25,33 @@ export interface ValidateMCQsOptions {
 const normalizeText = (value: unknown) =>
   typeof value === "string" ? value.trim().toLowerCase() : ""
 
-/** Finds the option index for an answer given as option text, or -1. */
-function findAnswerIndex(options: unknown[], answerText: string): number {
+/**
+ * Finds the option index for an answer given as option text, or -1.
+ * `labels` are the option keys when options came as an object ({ "A": "…" }).
+ */
+function findAnswerIndex(options: unknown[], answerText: string, labels?: string[]): number {
   const exact = options.findIndex((opt) => opt === answerText)
   if (exact !== -1) return exact
   const wanted = normalizeText(answerText)
-  return options.findIndex((opt) => normalizeText(opt) === wanted)
+  const byText = options.findIndex((opt) => normalizeText(opt) === wanted)
+  if (byText !== -1) return byText
+  // An option letter: "C", "c", "C)", "(C)", "C.", "Option C".
+  const letter = answerText.trim().match(/^(?:option\s+)?\(?([a-z])[).:]?$/i)?.[1]?.toUpperCase()
+  if (!letter) return -1
+  if (labels) return labels.findIndex((label) => label.trim().toUpperCase() === letter)
+  const index = letter.charCodeAt(0) - 65
+  return index < options.length ? index : -1
+}
+
+/**
+ * Options given as an object keyed by letter or number ({ "A": "Scolex", "B": "Neck" }),
+ * a common AI and quiz-export format. Returns the options in label order, or null.
+ */
+function optionsFromObject(value: unknown): { options: unknown[]; labels: string[] } | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null
+  const labels = Object.keys(value).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  if (labels.length === 0) return null
+  return { options: labels.map((label) => (value as Record<string, unknown>)[label]), labels }
 }
 
 /**
@@ -63,11 +84,19 @@ export function validateMCQs(
 
   data.forEach((item: any, index: number) => {
     const question = item.q || item.question
-    const options = item.opts || item.options
+    let options = item.opts || item.options
+    let optionLabels: string[] | undefined
+    if (allowAnswerText) {
+      const fromObject = optionsFromObject(options)
+      if (fromObject) {
+        options = fromObject.options
+        optionLabels = fromObject.labels
+      }
+    }
     let correctAnswer = item.answer !== undefined ? item.answer : item.correctAnswer
 
     if (allowAnswerText && typeof correctAnswer === "string" && Array.isArray(options)) {
-      const answerIndex = findAnswerIndex(options, correctAnswer)
+      const answerIndex = findAnswerIndex(options, correctAnswer, optionLabels)
       if (answerIndex === -1) {
         errors.push({
           mcqIndex: index,
